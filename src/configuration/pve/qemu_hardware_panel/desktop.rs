@@ -770,6 +770,9 @@ impl PendingPropertyView for PveQemuHardwarePanel {
     }
 
     fn editor_loader(props: &Self::Properties) -> Option<crate::ApiLoadCallback<Value>> {
+        if props.loader.is_some() {
+            return None;
+        }
         let url = guest_config_url(props.vmid, &props.node, &props.remote, PveGuestType::Qemu);
         Some(typed_load::<QemuConfig>(url))
     }
@@ -777,6 +780,9 @@ impl PendingPropertyView for PveQemuHardwarePanel {
     fn pending_loader(
         props: &Self::Properties,
     ) -> Option<crate::ApiLoadCallback<PvePendingConfiguration>> {
+        if let Some(loader) = &props.loader {
+            return Some(loader.clone());
+        }
         let url = guest_pending_url(props.vmid, &props.node, &props.remote, PveGuestType::Qemu);
         Some(pending_typed_load::<QemuConfig>(url))
     }

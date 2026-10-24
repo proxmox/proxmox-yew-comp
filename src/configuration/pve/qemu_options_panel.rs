@@ -9,9 +9,11 @@ use yew::virtual_dom::{VComp, VNode};
 use pwt::prelude::*;
 
 use crate::form::typed_load;
-use crate::pending_property_view::{pending_typed_load, PendingPropertyGrid, PendingPropertyList};
-use crate::EditableProperty;
+use crate::pending_property_view::{
+    pending_typed_load, PendingPropertyGrid, PendingPropertyList, PvePendingConfiguration,
+};
 use crate::{http_put, percent_encoding::percent_encode_component};
+use crate::{ApiLoadCallback, EditableProperty};
 
 use proxmox_deb_version::Version;
 use pve_api_types::QemuConfig;
@@ -46,6 +48,13 @@ pub struct QemuOptionsPanel {
     #[prop_or_default]
     #[builder]
     pub readonly: bool,
+
+    /// Load the configuration from this callback instead of the guest's API, for example one
+    /// parsed from a stored copy of the guest's configuration file. Changes would still go to the
+    /// API, so combine it with `readonly`.
+    #[builder(IntoPropValue, into_prop_value)]
+    #[prop_or_default]
+    pub loader: Option<ApiLoadCallback<PvePendingConfiguration>>,
 }
 
 impl QemuOptionsPanel {
@@ -140,7 +149,13 @@ impl Component for PveQemuOptionsPanel {
             )
         };
 
-        let loader = typed_load::<QemuConfig>(editor_url.clone());
+        let (pending_loader, editor_loader) = match &props.loader {
+            Some(loader) => (loader.clone(), None),
+            None => (
+                pending_typed_load::<QemuConfig>(pending_url),
+                Some(typed_load::<QemuConfig>(editor_url.clone())),
+            ),
+        };
 
         let on_submit = (!props.readonly).then(|| {
             SubmitCallback::new(move |value: Value| {
@@ -152,15 +167,15 @@ impl Component for PveQemuOptionsPanel {
         if props.mobile {
             PendingPropertyList::new(Rc::clone(&self.properties))
                 .class(pwt::css::FlexFit)
-                .pending_loader(pending_typed_load::<QemuConfig>(pending_url))
-                .editor_loader(loader)
+                .pending_loader(pending_loader)
+                .editor_loader(editor_loader)
                 .on_submit(on_submit)
                 .into()
         } else {
             PendingPropertyGrid::new(Rc::clone(&self.properties))
                 .class(pwt::css::FlexFit)
-                .pending_loader(pending_typed_load::<QemuConfig>(pending_url))
-                .editor_loader(loader)
+                .pending_loader(pending_loader)
+                .editor_loader(editor_loader)
                 .on_submit(on_submit)
                 .into()
         }

@@ -21,9 +21,9 @@ use pwt_macros::builder;
 use crate::configuration::{guest_config_url, guest_move_disk_url, guest_resize_disk_url};
 use crate::form::pve::PveGuestType;
 use crate::form::typed_load;
-use crate::pending_property_view::PvePendingPropertyView;
-use crate::PropertyEditDialog;
+use crate::pending_property_view::{PvePendingConfiguration, PvePendingPropertyView};
 use crate::{http_post, http_put};
+use crate::{ApiLoadCallback, PropertyEditDialog};
 
 use super::{move_disk_dialog, resize_disk_dialog};
 
@@ -65,6 +65,13 @@ pub struct QemuHardwarePanel {
     #[prop_or_default]
     #[builder]
     pub readonly: bool,
+
+    /// Load the configuration from this callback instead of the guest's API, for example one
+    /// parsed from a stored copy of the guest's configuration file. Changes would still go to the
+    /// API, so combine it with `readonly`.
+    #[builder(IntoPropValue, into_prop_value)]
+    #[prop_or_default]
+    pub loader: Option<ApiLoadCallback<PvePendingConfiguration>>,
 }
 
 impl QemuHardwarePanel {
