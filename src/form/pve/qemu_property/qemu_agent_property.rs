@@ -34,6 +34,9 @@ fn renderer(_name: &str, value: &Value, _record: &Value) -> Html {
             if let Some(false) = qga.freeze_fs {
                 parts.push(format!("freeze-fs: {}", render_boolean(false)));
             }
+            if let Some(true) = qga.sync_time_on_resume {
+                parts.push(format!("sync-time-on-resume: {}", render_boolean(true)));
+            }
             parts.join(", ").into()
         }
         Err(err) => {
@@ -96,6 +99,15 @@ fn input_panel(mobile: bool) -> RenderPropertyInputPanelFn {
                     .default(true)
                     .disabled(!enabled),
             )
+            .with_single_line_field(
+                false,
+                false,
+                tr!("Synchronize guest clock after resume, snapshot, rollback or migration"),
+                Checkbox::new()
+                    .switch(mobile)
+                    .name("_sync-time-on-resume")
+                    .disabled(!enabled),
+            )
             .with_advanced_field(
                 tr!("Type"),
                 Combobox::from_key_value_pairs([("virtio", "VirtIO"), ("isa", "ISA")])
@@ -111,7 +123,11 @@ fn input_panel(mobile: bool) -> RenderPropertyInputPanelFn {
 /// Form fields of boolean options and their default. The editor leaves out an option at its default,
 /// which the API applies anyway, so the result also stays valid for qemu-server versions that do not
 /// know the option yet.
-const OPTION_DEFAULTS: &[(&str, bool)] = &[("_fstrim_cloned_disks", false), ("_freeze-fs", true)];
+const OPTION_DEFAULTS: &[(&str, bool)] = &[
+    ("_fstrim_cloned_disks", false),
+    ("_freeze-fs", true),
+    ("_sync-time-on-resume", false),
+];
 
 pub fn qemu_agent_property(mobile: bool) -> EditableProperty {
     let name = String::from("agent");
