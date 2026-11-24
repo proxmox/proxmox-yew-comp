@@ -6,7 +6,7 @@ use pwt::widget::form::{Checkbox, Combobox};
 use pwt::widget::{Container, FieldPosition, InputPanel};
 use serde_json::Value;
 
-use crate::form::{property_string_load_hook, property_string_submit_hook};
+use crate::form::{delete_empty_values, property_string_from_parts, property_string_load_hook};
 use crate::utils::render_boolean;
 use crate::{EditableProperty, PropertyEditorState, RenderPropertyInputPanelFn};
 
@@ -93,6 +93,7 @@ fn input_panel(mobile: bool) -> RenderPropertyInputPanelFn {
                 Checkbox::new()
                     .switch(mobile)
                     .name("_freeze-fs")
+                    .default(true)
                     .disabled(!enabled),
             )
             .with_advanced_field(
@@ -107,6 +108,11 @@ fn input_panel(mobile: bool) -> RenderPropertyInputPanelFn {
     })
 }
 
+/// Form fields of boolean options and their default. The editor leaves out an option at its default,
+/// which the API applies anyway, so the result also stays valid for qemu-server versions that do not
+/// know the option yet.
+const OPTION_DEFAULTS: &[(&str, bool)] = &[("_fstrim_cloned_disks", false), ("_freeze-fs", true)];
+
 pub fn qemu_agent_property(mobile: bool) -> EditableProperty {
     let name = String::from("agent");
     EditableProperty::new(name.clone(), tr!("QEMU Guest Agent"))
@@ -115,5 +121,19 @@ pub fn qemu_agent_property(mobile: bool) -> EditableProperty {
         .renderer(renderer)
         .render_input_panel(input_panel(mobile))
         .load_hook(property_string_load_hook::<QemuConfigAgent>(&name))
-        .submit_hook(property_string_submit_hook::<QemuConfigAgent>(&name, true))
+        .submit_hook({
+            let name = name.clone();
+            move |state: PropertyEditorState| {
+                let mut data = state.get_submit_data();
+                if let Some(map) = data.as_object_mut() {
+                    for (field, default) in OPTION_DEFAULTS {
+                        if map.get(*field) == Some(&Value::Bool(*default)) {
+                            map.remove(*field);
+                        }
+                    }
+                }
+                property_string_from_parts::<QemuConfigAgent>(&mut data, &name, true)?;
+                Ok(delete_empty_values(&data, &[&name], false))
+            }
+        })
 }
