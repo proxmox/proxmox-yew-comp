@@ -268,8 +268,7 @@ impl std::str::FromStr for PveUpid {
             let worker_id = if cap["wid"].is_empty() {
                 None
             } else {
-                let wid = unescape_id(&cap["wid"])?;
-                Some(wid)
+                Some(cap["wid"].to_string())
             };
 
             Ok(PveUpid {
@@ -287,47 +286,42 @@ impl std::str::FromStr for PveUpid {
     }
 }
 
-// Copied from pve-api-type for use in PveUpid
-fn hex_digit(d: u8) -> Result<u8, Error> {
-    match d {
-        b'0'..=b'9' => Ok(d - b'0'),
-        b'A'..=b'F' => Ok(d - b'A' + 10),
-        b'a'..=b'f' => Ok(d - b'a' + 10),
-        _ => bail!("got invalid hex digit"),
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::str::FromStr;
 
-// Copied from pve-api-type for use in PveUpid
-// FIXME: This is in `proxmox_schema::upid` and should be `pub` there instead.
-/// systemd-unit compatible escaping
-fn unescape_id(text: &str) -> Result<String, Error> {
-    let mut i = text.as_bytes();
+    #[test]
+    fn pve_upid_keeps_worker_id_verbatim() {
+        let upid = PveUpid::from_str(
+            "UPID:pve-a1:00001234:00005678:67000000:cephmirrorjob:mirror-99d6ac48:root@pam:",
+        )
+        .unwrap();
+        assert_eq!(upid.worker_type, "cephmirrorjob");
+        assert_eq!(upid.worker_id.as_deref(), Some("mirror-99d6ac48"));
 
-    let mut data: Vec<u8> = Vec::new();
+        let proxmox = ProxmoxUpid::from_str(
+            "site-a!UPID:pve-a1:00001234:00005678:67000000:cephmirroreval:vmpool,ns-1:root@pam:",
+        )
+        .unwrap();
+        assert_eq!(proxmox.remote.as_deref(), Some("site-a"));
+        assert_eq!(proxmox.worker_type, "cephmirroreval");
+        assert_eq!(proxmox.worker_id.as_deref(), Some("vmpool,ns-1"));
 
-    loop {
-        if i.is_empty() {
-            break;
-        }
-        let next = i[0];
-        if next == b'\\' {
-            if i.len() < 4 || i[1] != b'x' {
-                bail!("error in escape sequence");
-            }
-            let h1 = hex_digit(i[2])?;
-            let h0 = hex_digit(i[3])?;
-            data.push(h1 << 4 | h0);
-            i = &i[4..]
-        } else if next == b'-' {
-            data.push(b'/');
-            i = &i[1..]
-        } else {
-            data.push(next);
-            i = &i[1..]
-        }
+        let empty =
+            PveUpid::from_str("UPID:pve-a1:00001234:00005678:67000000:aptupdate::root@pam:")
+                .unwrap();
+        assert_eq!(empty.worker_id, None);
     }
 
-    let text = String::from_utf8(data)?;
-
-    Ok(text)
+    #[test]
+    fn pbs_upid_still_uses_proxmox_schema_parser() {
+        let pbs = ProxmoxUpid::from_str(
+            "pbs-a!UPID:pbs1:00001234:00005678:00000001:67000000:sync:s-1:root@pam:",
+        )
+        .unwrap();
+        assert_eq!(pbs.remote.as_deref(), Some("pbs-a"));
+        assert_eq!(pbs.worker_type, "sync");
+        assert_eq!(pbs.worker_id.as_deref(), Some("s/1"));
+    }
 }
