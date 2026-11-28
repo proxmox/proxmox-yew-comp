@@ -1,3 +1,28 @@
+rust-proxmox-yew-comp (0.8.30) trixie; urgency=medium
+
+  * qemu agent: leave out options that are at their default when saving, like
+    the Proxmox VE web interface does. Before, saving any agent setting of a
+    VM that keeps the filesystem freeze at its default of enabled, for example
+    one with just the agent enabled, turned the freeze off.
+
+  * qemu agent: add the option to synchronize the guest clock after resume,
+    snapshot, rollback or migration, and show it in the summary when enabled.
+    Before, saving any agent setting of a VM with the option enabled dropped
+    it.
+
+  * qemu: TDX: load a VM configured without the 'attestation' option, which
+    qemu-server 9.2.16 made optional. Before, the editor failed to load it.
+
+  * tasks: show the worker ID of a Proxmox VE task as written. Before, every
+    hyphen in it showed as a slash, for example 'mirror/99d6ac48' for the
+    Ceph mirroring job 'mirror-99d6ac48'.
+
+  * pve qemu panels: allow loading the configuration from a callback instead
+    of the API, for example to show a stored copy of a guest's configuration
+    file read-only.
+
+ -- Proxmox Support Team <support@proxmox.com>  Sat, 28 Nov 2026 16:37:00 +0100
+
 rust-proxmox-yew-comp (0.8.29) trixie; urgency=medium
 
   * apt history:
