@@ -64,6 +64,8 @@ pub use bond_xmit_hash_policy_selector::{
     BondXmitHashPolicySelector, ProxmoxBondXmitHashPolicySelector,
 };
 
+pub mod ceph;
+
 pub mod common_api_types;
 
 mod confirm_button;
