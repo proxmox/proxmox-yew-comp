@@ -1113,20 +1113,24 @@ impl ProxmoxBulkGuestActionWindow {
             }
         };
 
-        let mut body = Column::new().gap(2).with_child(question);
+        // Each line needs its own element: adjacent text children merge into one flex item.
+        let line = |text: String| Container::new().with_child(text);
+        let mut body = Column::new().gap(2).with_child(line(question));
         if remote_count == 1 {
-            body.add_child(tr!("Remote: {0}", remote_names));
+            body.add_child(line(tr!("Remote: {0}", remote_names)));
         } else if remote_count > 1 {
-            body.add_child(tr!("Remotes: {0}", remote_names));
+            body.add_child(line(tr!("Remotes: {0}", remote_names)));
         }
         if pending.action == BulkGuestAction::Shutdown {
-            body.add_child(if pending.options.force_stop {
+            body.add_child(line(if pending.options.force_stop {
                 tr!("Guests still running after the timeout are stopped.")
             } else {
                 tr!("Guests still running after the timeout stay running.")
-            });
+            }));
         } else if pending.action == BulkGuestAction::Migrate && has_running_lxc(&pending.guests) {
-            body.add_child(tr!("Running containers will be migrated in restart mode."));
+            body.add_child(line(tr!(
+                "Running containers will be migrated in restart mode."
+            )));
         }
 
         Some(
