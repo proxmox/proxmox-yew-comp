@@ -154,6 +154,11 @@ pub struct UserPanel {
     #[builder(IntoPropValue, into_prop_value)]
     #[prop_or(AttrValue::from("Y-m-d"))]
     date_format: AttrValue,
+
+    /// Read-only view - disable everything that changes users, for example for auditors.
+    #[builder]
+    #[prop_or_default]
+    readonly: bool,
 }
 
 impl Default for UserPanel {
@@ -227,6 +232,9 @@ impl LoadableComponent for ProxmoxUserPanel {
     fn update(&mut self, ctx: &LoadableComponentContext<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::RemoveItem => {
+                if ctx.props().readonly {
+                    return false;
+                }
                 if let Some(key) = self.selection.selected_key() {
                     let link = ctx.link().clone();
                     link.clone().spawn(async move {
@@ -241,8 +249,21 @@ impl LoadableComponent for ProxmoxUserPanel {
         }
     }
 
+    fn changed(&mut self, ctx: &LoadableComponentContext<Self>, _old_props: &UserPanel) -> bool {
+        if ctx.props().readonly
+            && matches!(
+                self.dialog_state(),
+                Some(ViewState::Add | ViewState::Edit | ViewState::ChangePassword)
+            )
+        {
+            ctx.link().change_view(None);
+        }
+        true
+    }
+
     fn toolbar(&self, ctx: &LoadableComponentContext<Self>) -> Option<Html> {
         let link = ctx.link();
+        let readonly = ctx.props().readonly;
 
         let no_selection = self.selection.is_empty();
         let selected_user = self.get_selected_user().and_then(|user| Some(user));
@@ -264,18 +285,21 @@ impl LoadableComponent for ProxmoxUserPanel {
             .class("pwt-border-bottom")
             .with_child(
                 Button::new(tr!("Add"))
+                    .disabled(readonly)
                     .onclick(link.change_view_callback(|_| Some(ViewState::Add))),
             )
             .with_spacer()
             .with_child(
                 Button::new(tr!("Edit"))
-                    .disabled(no_selection)
+                    .disabled(no_selection || readonly)
                     .onclick(link.change_view_callback(|_| Some(ViewState::Edit))),
             )
             .with_child(
                 ConfirmButton::new(tr!("Remove"))
+                    // Remount the button to close any open removal confirmation.
+                    .key(if readonly { "readonly" } else { "writable" })
                     .dangerous(true)
-                    .disabled(no_selection || is_root_user)
+                    .disabled(no_selection || is_root_user || readonly)
                     .confirm_message(match selected_user {
                         Some(user) => tr!(
                             "Are you sure you want to remove user '{}'? This also deletes \
@@ -289,7 +313,7 @@ impl LoadableComponent for ProxmoxUserPanel {
             .with_spacer()
             .with_child(
                 Button::new(tr!("Change Password"))
-                    .disabled(disable_change_password)
+                    .disabled(disable_change_password || readonly)
                     .onclick(link.change_view_callback(|_| Some(ViewState::ChangePassword))),
             )
             .with_child(
@@ -309,12 +333,15 @@ impl LoadableComponent for ProxmoxUserPanel {
 
     fn main_view(&self, ctx: &LoadableComponentContext<Self>) -> Html {
         let link = ctx.link().clone();
+        let readonly = ctx.props().readonly;
         DataTable::new(columns(), self.store.clone())
             .class("pwt-flex-fill pwt-overflow-auto")
             .selection(self.selection.clone())
             .striped(true)
             .on_row_dblclick(move |_: &mut _| {
-                link.change_view(Some(ViewState::Edit));
+                if !readonly {
+                    link.change_view(Some(ViewState::Edit));
+                }
             })
             .into()
     }
@@ -324,6 +351,9 @@ impl LoadableComponent for ProxmoxUserPanel {
         ctx: &LoadableComponentContext<Self>,
         view_state: &Self::ViewState,
     ) -> Option<Html> {
+        if ctx.props().readonly && *view_state != ViewState::ShowPermissions {
+            return None;
+        }
         match view_state {
             ViewState::Add => Some(self.create_add_dialog(ctx)),
             ViewState::Edit => self
