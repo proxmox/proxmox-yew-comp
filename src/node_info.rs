@@ -197,7 +197,9 @@ pub fn node_info(data: Option<NodeStatus>) -> Container {
             StatusRow::new(tr!("Load Average"))
                 .icon_class("fa fa-fw fa-tasks")
                 .status(loadavg)
-                .style("grid-column", "3"),
+                .style("grid-column", "3")
+                // Align with the top label of the adjacent meter instead of centering vertically.
+                .style("align-self", "start"),
         )
         .with_child({
             let fraction = ((root_used as f64) / (root_total as f64)) as f32;
