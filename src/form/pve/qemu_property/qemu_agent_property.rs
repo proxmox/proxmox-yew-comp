@@ -1,5 +1,9 @@
+use anyhow::Error;
 use proxmox_schema::property_string::PropertyString;
+use proxmox_schema::ser::PropertyStringSerializer;
+use proxmox_schema::ApiType;
 use pve_api_types::QemuConfigAgent;
+use serde::Serialize;
 
 use pwt::prelude::*;
 use pwt::widget::form::{Checkbox, Combobox};
@@ -129,6 +133,21 @@ const OPTION_DEFAULTS: &[(&str, bool)] = &[
     ("_sync-time-on-resume", false),
 ];
 
+/// Print the property string with booleans as `1` and `0` like the Proxmox VE web interface,
+/// instead of the generic printer's `true` and `false`.
+fn print_agent(agent: &QemuConfigAgent) -> Result<String, Error> {
+    let mut value = serde_json::to_value(agent)?;
+    if let Value::Object(map) = &mut value {
+        for item in map.values_mut() {
+            if let Value::Bool(enabled) = item {
+                *item = u8::from(*enabled).into();
+            }
+        }
+    }
+    let printer = PropertyStringSerializer::new(String::new(), &QemuConfigAgent::API_SCHEMA);
+    Ok(value.serialize(printer)?)
+}
+
 pub fn qemu_agent_property(mobile: bool) -> EditableProperty {
     let name = String::from("agent");
     EditableProperty::new(name.clone(), tr!("QEMU Guest Agent"))
@@ -158,9 +177,37 @@ pub fn qemu_agent_property(mobile: bool) -> EditableProperty {
                         && agent.additional_properties.is_empty()
                     {
                         data[&name] = Value::Null;
+                    } else {
+                        data[&name] = print_agent(&agent)?.into();
                     }
                 }
                 Ok(delete_empty_values(&data, &[&name], false))
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use pve_api_types::QemuConfigAgent;
+    use serde_json::json;
+
+    use super::print_agent;
+
+    fn print(value: serde_json::Value) -> String {
+        let agent: QemuConfigAgent = serde_json::from_value(value).unwrap();
+        print_agent(&agent).unwrap()
+    }
+
+    #[test]
+    fn agent_booleans_print_as_numbers() {
+        assert_eq!(print(json!({ "enabled": true })), "1");
+        assert_eq!(
+            print(json!({ "enabled": true, "fstrim_cloned_disks": true, "freeze-fs": false })),
+            "1,freeze-fs=0,fstrim_cloned_disks=1"
+        );
+        assert_eq!(
+            print(json!({ "enabled": false, "type": "isa" })),
+            "0,type=isa"
+        );
+    }
 }
