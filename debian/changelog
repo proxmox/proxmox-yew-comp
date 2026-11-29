@@ -1,3 +1,65 @@
+rust-proxmox-yew-comp (0.8.31) trixie; urgency=medium
+
+  * user panel: add a read-only mode for users who can view accounts without
+    modifying them, such as auditors. It disables adding, editing, removing,
+    and password changes, and closes any open modification dialog when
+    switched to read-only.
+
+  * notes view: allow showing a disabled Edit button with a tooltip
+    explaining why editing is unavailable.
+
+  * tasks:
+    - Support several fixed filters, for example a remote and a guest, and
+      reload the list when its fixed filters or source change.
+    - Register descriptions for Proxmox VE cluster-wide bulk guest tasks
+      (start, shutdown, suspend, and migrate, including the unhyphenated
+      variants from pve-manager 9.0.13 to 9.0.16).
+
+  * tasks and access log: show "Clear Filter" without a count while no filter
+    is set, instead of a disabled "Clear Filter (0)".
+
+  * bulk guest actions: add a reusable dialog and menu helper for starting,
+    shutting down, hibernating, and migrating Proxmox VE guests across one
+    or more remotes, preserving selections across filter changes and live
+    refreshes.
+
+  * PVE guest panels:
+    - Submit remote guest configuration changes and reverts without the
+      read-only pending-state query parameter.
+    - Optionally restrict editing to selected properties while showing other
+      rows read-only; adding devices and managing disks remain disabled while
+      restricted.
+    - Remove the balloon target and shares when minimum and maximum memory
+      match, so a pending memory increase on a running VM can be reverted.
+    - Revert processor settings without CPU affinity when the editor cannot
+      change it, and load CPU models from the correct remote node.
+    - Clear guest settings restored to their defaults (including container
+      TTY count and console mode) instead of storing explicit defaults, and
+      offer an explicit default for the RTC time mode.
+    - Show container memory and swap in the correct units.
+    - Line up the values of the hardware and container resources grids with
+      those of the options grids below them.
+    - Hide less common container network columns by default so the grid fits
+      into narrower panels, showing ID, name, bridge, firewall, and IP
+      address while keeping the rest available in the column menu.
+    - Allow filtering the CPU type list of the processor editor by name.
+    - Write guest agent booleans as 1 and 0, like the Proxmox VE web
+      interface, instead of true and false.
+
+  * ceph:
+    - Add a dialog to manage global OSD flags, listing only flags the API can
+      change and submitting only modified checkboxes.
+    - Add reusable actions with confirmation to mark an OSD in or out.
+
+  * rrd: graph: center time labels on their ticks again and omit edge labels
+    that would extend past the graph, preventing overlapping labels in narrow
+    graphs.
+
+  * node info: line up the load average with the memory usage label next to
+    it.
+
+ -- Proxmox Support Team <support@proxmox.com>  Sun, 29 Nov 2026 20:40:00 +0100
+
 rust-proxmox-yew-comp (0.8.30) trixie; urgency=medium
 
   * qemu agent: leave out options that are at their default when saving, like
