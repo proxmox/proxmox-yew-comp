@@ -1,3 +1,12 @@
+rust-proxmox-yew-comp (0.8.32) trixie; urgency=medium
+
+  * bulk guest actions: show the question, the affected remotes, and the note
+    about guests still running after the timeout on separate lines of the
+    confirmation dialog. They were shown as a single run of text without
+    spaces in between.
+
+ -- Proxmox Support Team <support@proxmox.com>  Sun, 29 Nov 2026 23:26:43 +0100
+
 rust-proxmox-yew-comp (0.8.31) trixie; urgency=medium
 
   * user panel: add a read-only mode for users who can view accounts without
