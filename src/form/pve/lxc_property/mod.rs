@@ -155,16 +155,20 @@ pub fn lxc_tty_count_property(mobile: bool) -> EditableProperty {
                 .into()
         })
         .submit_hook(|state: PropertyEditorState| {
-            let data = state.get_submit_data();
+            let mut data = state.get_submit_data();
+            if data["tty"].as_u64() == Some(2) {
+                data["tty"] = Value::Null;
+            }
             Ok(delete_empty_values(&data, &["tty"], false))
         })
 }
 
 pub fn lxc_console_mode_property(mobile: bool) -> EditableProperty {
     let title = tr!("Console mode");
+    let default_label = tr!("Default") + " (tty)";
     EditableProperty::new("cmode", title.clone())
         .required(true)
-        .placeholder(tr!("Default") + " (tty)")
+        .placeholder(default_label.clone())
         .render_input_panel(move |_| {
             InputPanel::new()
                 .mobile(mobile)
@@ -174,18 +178,27 @@ pub fn lxc_console_mode_property(mobile: bool) -> EditableProperty {
                 .with_field(
                     title.clone(),
                     Combobox::from_key_value_pairs([
-                        ("tty", "/dev/tty[X]"),
-                        ("console", "/dev/console"),
-                        ("shell", "shell"),
+                        ("default", default_label.clone()),
+                        ("tty", "/dev/tty[X]".to_string()),
+                        ("console", "/dev/console".to_string()),
+                        ("shell", "shell".to_string()),
                     ])
-                    .placeholder("tty")
                     .name("cmode")
-                    .submit_empty(true),
+                    .default("default"),
                 )
                 .into()
         })
+        .load_hook(|mut record: Value| {
+            if record["cmode"].as_str().is_none_or(str::is_empty) {
+                record["cmode"] = "default".into();
+            }
+            Ok(record)
+        })
         .submit_hook(|state: PropertyEditorState| {
-            let data = state.get_submit_data();
+            let mut data = state.get_submit_data();
+            if matches!(data["cmode"].as_str(), None | Some("" | "default" | "tty")) {
+                data["cmode"] = Value::Null;
+            }
             Ok(delete_empty_values(&data, &["cmode"], false))
         })
 }
