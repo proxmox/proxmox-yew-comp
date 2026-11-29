@@ -3,6 +3,7 @@ use std::rc::Rc;
 use serde_json::Value;
 
 use yew::html::IntoEventCallback;
+use yew::html::IntoPropValue;
 use yew::virtual_dom::{Key, VComp, VNode};
 
 use pwt::prelude::*;
@@ -21,8 +22,8 @@ use crate::property_view::{property_grid_columns, PropertyGridRecord};
 use crate::EditableProperty;
 
 use super::{
-    PendingPropertyView, PendingPropertyViewScopeExt, PendingPropertyViewState,
-    PvePendingConfiguration, PvePendingPropertyView,
+    property_is_editable, PendingPropertyView, PendingPropertyViewScopeExt,
+    PendingPropertyViewState, PvePendingConfiguration, PvePendingPropertyView,
 };
 
 /// Render a list of pending changes ([`Vec<QemuPendingConfigValue>`])
@@ -39,6 +40,12 @@ pub struct PendingPropertyGrid {
 
     /// List of property definitions
     pub properties: Rc<Vec<EditableProperty>>,
+
+    /// Allow edits and reverts only on rows with these property names. `None` allows all rows
+    /// with an editor to be edited and all rows with pending changes to be reverted.
+    #[prop_or_default]
+    #[builder(IntoPropValue, into_prop_value)]
+    pub editable_properties: Option<Rc<Vec<AttrValue>>>,
 
     /// Load property list with pending changes information.
     #[builder_cb(IntoApiLoadCallback, into_api_load_callback, PvePendingConfiguration)]
@@ -94,12 +101,21 @@ impl PvePendingPropertyGrid {
 
         let property = selected_record.as_ref().map(|r| r.property.clone());
 
-        let disable_edit = match &property {
-            Some(property) => property.render_input_panel.is_none(),
-            None => false,
-        };
+        let selected_readonly = selected_key.as_ref().is_some_and(|key| {
+            !property_is_editable(
+                ctx.props()
+                    .editable_properties
+                    .as_deref()
+                    .map(Vec::as_slice),
+                Some(key),
+            )
+        });
+        let disable_edit = selected_readonly
+            || property
+                .as_ref()
+                .is_none_or(|property| property.render_input_panel.is_none());
 
-        let disable_revert = !(has_changes && selected_key.is_some());
+        let disable_revert = selected_readonly || !(has_changes && selected_key.is_some());
 
         let toolbar = Toolbar::new()
             .class("pwt-overflow-hidden")
@@ -238,6 +254,12 @@ impl PendingPropertyView for PvePendingPropertyGrid {
             self.update_data(ctx);
         }
 
+        if props.editable_properties != old_props.editable_properties
+            || (props.on_submit.is_none() && old_props.on_submit.is_some())
+        {
+            self.dialog = None;
+        }
+
         if props.pending_loader != old_props.pending_loader {
             ctx.link().send_reload();
         }
@@ -257,32 +279,46 @@ impl PendingPropertyView for PvePendingPropertyGrid {
             .on_row_dblclick({
                 let link = ctx.link().clone();
                 let store = self.store.clone();
+                let editable_properties = props.editable_properties.clone();
                 move |event: &mut DataTableMouseEvent| {
+                    if readonly
+                        || !property_is_editable(
+                            editable_properties.as_deref().map(Vec::as_slice),
+                            Some(&event.record_key),
+                        )
+                    {
+                        return;
+                    }
                     let property = store
                         .read()
                         .lookup_record(&event.record_key)
                         .map(|r| r.property.clone());
 
-                    if !readonly {
-                        if let Some(property) = property {
-                            link.send_edit_property(property, None);
-                        }
+                    if let Some(property) = property {
+                        link.send_edit_property(property, None);
                     }
                 }
             })
             .on_row_keydown({
                 let link = ctx.link().clone();
                 let store = self.store.clone();
+                let editable_properties = props.editable_properties.clone();
                 move |event: &mut DataTableKeyboardEvent| {
+                    if readonly
+                        || !property_is_editable(
+                            editable_properties.as_deref().map(Vec::as_slice),
+                            Some(&event.record_key),
+                        )
+                    {
+                        return;
+                    }
                     if event.key() == " " {
                         let property = store
                             .read()
                             .lookup_record(&event.record_key)
                             .map(|r| r.property.clone());
-                        if !readonly {
-                            if let Some(property) = property {
-                                link.send_edit_property(property, None);
-                            }
+                        if let Some(property) = property {
+                            link.send_edit_property(property, None);
                         }
                     }
                 }

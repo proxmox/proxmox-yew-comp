@@ -100,6 +100,7 @@ impl PveLxcResourcesPanel {
     }
 
     fn toolbar(&self, ctx: &PveLxcResourcesPanelContext) -> Html {
+        let props = ctx.props();
         let link = ctx.link();
 
         let selected_key = self.selection.selected_key();
@@ -113,12 +114,20 @@ impl PveLxcResourcesPanel {
 
         let property = selected_record.as_ref().map(|r| r.property.clone());
 
-        let disable_revert = !(has_changes && selected_key.is_some());
+        let selected_readonly = !props.can_edit_property(selected_key.as_deref());
+        let disable_revert = selected_readonly || !(has_changes && selected_key.is_some());
 
+        let can_manage_disks = props.can_manage_disks();
+        let disable_edit = selected_readonly
+            || selected_record.as_ref().is_none_or(|record| {
+                record.property.render_input_panel.is_none()
+                    || (record.edit_action == EditAction::Add && !can_manage_disks)
+            });
         let (disable_remove, remove_label) = {
             match &selected_record {
                 Some(record) => {
-                    let disable = record.property.required;
+                    let disable = record.property.required
+                        || (record.entry_type != EntryType::Other && !can_manage_disks);
                     let label = match record.entry_type {
                         EntryType::MountPoint => tr!("Detach"),
                         _ => tr!("Remove"),
@@ -149,10 +158,10 @@ impl PveLxcResourcesPanel {
         let toolbar = Toolbar::new()
             .class("pwt-overflow-hidden")
             .class("pwt-border-bottom")
-            .with_child(self.add_resources_menu(ctx))
+            .with_optional_child(can_manage_disks.then(|| self.add_resources_menu(ctx)))
             .with_child(
                 Button::new(remove_label.clone())
-                    .disabled(disable_remove)
+                    .disabled(selected_readonly || disable_remove)
                     .on_activate({
                         let dialog = selected_key.clone().map(move |name| {
                             let on_confirm = {
@@ -190,22 +199,18 @@ impl PveLxcResourcesPanel {
                         move |_| link.send_show_dialog(dialog.clone())
                     }),
             )
-            .with_child(
-                Button::new(tr!("Edit"))
-                    .disabled(selected_key.is_none())
-                    .onclick({
-                        let link = link.clone();
-                        let property = property.clone();
-                        move |_| {
-                            if let Some(property) = &property {
-                                link.send_edit_property(property.clone(), None);
-                            }
-                        }
-                    }),
-            )
+            .with_child(Button::new(tr!("Edit")).disabled(disable_edit).onclick({
+                let link = link.clone();
+                let property = property.clone();
+                move |_| {
+                    if let Some(property) = &property {
+                        link.send_edit_property(property.clone(), None);
+                    }
+                }
+            }))
             .with_child(
                 self.disk_actions_menu(ctx, selected_key.clone(), entry_type)
-                    .disabled(disable_disk_actions),
+                    .disabled(!can_manage_disks || selected_readonly || disable_disk_actions),
             )
             .with_child(
                 Button::new(tr!("Revert"))
@@ -343,6 +348,12 @@ impl PendingPropertyView for PveLxcResourcesPanel {
     fn changed(&mut self, ctx: &PveLxcResourcesPanelContext, old_props: &Self::Properties) -> bool {
         let props = ctx.props();
 
+        if props.editable_properties != old_props.editable_properties
+            || props.readonly != old_props.readonly
+        {
+            self.dialog = None;
+        }
+
         if props.node != old_props.node
             || props.vmid != old_props.vmid
             || props.remote != old_props.remote
@@ -354,6 +365,9 @@ impl PendingPropertyView for PveLxcResourcesPanel {
 
     fn update(&mut self, ctx: &PveLxcResourcesPanelContext, msg: Self::Message) -> bool {
         let props = ctx.props();
+        if !props.can_manage_disks() {
+            return false;
+        }
         let on_done = Callback::from({
             let link = ctx.link().clone();
             move |_| link.send_show_dialog(None)
@@ -529,12 +543,19 @@ impl PendingPropertyView for PveLxcResourcesPanel {
                 .on_row_dblclick({
                     let link = ctx.link().clone();
                     let store = self.store.clone();
+                    let props = props.clone();
                     move |event: &mut DataTableMouseEvent| {
+                        if !props.can_edit_property(Some(&event.record_key)) {
+                            return;
+                        }
                         let record = store.read().lookup_record(&event.record_key).cloned();
                         if let Some(record) = record {
                             match record.edit_action {
                                 //EditAction::None => {}
-                                EditAction::Add => link.send_add_property(record.property, None),
+                                EditAction::Add if props.can_manage_disks() => {
+                                    link.send_add_property(record.property, None)
+                                }
+                                EditAction::Add => {}
                                 EditAction::Edit => link.send_edit_property(record.property, None),
                             }
                         }
@@ -543,15 +564,20 @@ impl PendingPropertyView for PveLxcResourcesPanel {
                 .on_row_keydown({
                     let link = ctx.link().clone();
                     let store = self.store.clone();
+                    let props = props.clone();
                     move |event: &mut DataTableKeyboardEvent| {
+                        if !props.can_edit_property(Some(&event.record_key)) {
+                            return;
+                        }
                         if event.key() == " " {
                             let record = store.read().lookup_record(&event.record_key).cloned();
                             if let Some(record) = record {
                                 match record.edit_action {
                                     //EditAction::None => {}
-                                    EditAction::Add => {
+                                    EditAction::Add if props.can_manage_disks() => {
                                         link.send_add_property(record.property, None)
                                     }
+                                    EditAction::Add => {}
                                     EditAction::Edit => {
                                         link.send_edit_property(record.property, None)
                                     }

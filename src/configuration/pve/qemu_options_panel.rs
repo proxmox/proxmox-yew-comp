@@ -50,6 +50,13 @@ pub struct QemuOptionsPanel {
     #[builder]
     pub readonly: bool,
 
+    /// Allow edits and reverts only on rows with these property names. A listed row's editor may
+    /// change several related settings together. `None` leaves all normally editable rows enabled.
+    /// `readonly` takes precedence.
+    #[prop_or_default]
+    #[builder(IntoPropValue, into_prop_value)]
+    pub editable_properties: Option<Rc<Vec<AttrValue>>>,
+
     /// Load the configuration from this callback instead of the guest's API, for example one
     /// parsed from a stored copy of the guest's configuration file. Changes would still go to the
     /// API, so combine it with `readonly`.
@@ -150,6 +157,7 @@ impl Component for PveQemuOptionsPanel {
                 .class(pwt::css::FlexFit)
                 .pending_loader(pending_loader)
                 .editor_loader(editor_loader)
+                .editable_properties(props.editable_properties.clone())
                 .on_submit(on_submit)
                 .into()
         } else {
@@ -157,6 +165,7 @@ impl Component for PveQemuOptionsPanel {
                 .class(pwt::css::FlexFit)
                 .pending_loader(pending_loader)
                 .editor_loader(editor_loader)
+                .editable_properties(props.editable_properties.clone())
                 .on_submit(on_submit)
                 .into()
         }

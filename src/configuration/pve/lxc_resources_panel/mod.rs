@@ -62,6 +62,13 @@ pub struct LxcResourcesPanel {
     #[prop_or_default]
     #[builder]
     pub readonly: bool,
+
+    /// Allow edits, removal, and reverts only on rows with these property names. A listed row's
+    /// editor may change several related settings together. Adding mount points and managing
+    /// volumes are only available without an allowlist. `readonly` takes precedence.
+    #[prop_or_default]
+    #[builder(IntoPropValue, into_prop_value)]
+    pub editable_properties: Option<Rc<Vec<AttrValue>>>,
 }
 
 impl LxcResourcesPanel {
@@ -70,6 +77,18 @@ impl LxcResourcesPanel {
             node: node.into(),
             vmid,
         })
+    }
+
+    fn can_edit_property(&self, name: Option<&str>) -> bool {
+        !self.readonly
+            && crate::pending_property_view::property_is_editable(
+                self.editable_properties.as_deref().map(Vec::as_slice),
+                name,
+            )
+    }
+
+    fn can_manage_disks(&self) -> bool {
+        !self.readonly && self.editable_properties.is_none()
     }
 
     pub(crate) fn move_volume_dialog(&self, name: &str) -> PropertyEditDialog {

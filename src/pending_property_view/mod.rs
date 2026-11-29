@@ -25,6 +25,30 @@ use pwt::{prelude::*, AsyncPool};
 use crate::{http_get_full, ApiLoadCallback, EditableProperty, PropertyEditDialog};
 use pve_api_types::PendingConfigValue;
 
+pub(crate) fn property_is_editable(
+    editable_properties: Option<&[AttrValue]>,
+    name: Option<&str>,
+) -> bool {
+    editable_properties.is_none_or(|properties| {
+        name.is_some_and(|name| properties.iter().any(|property| &**property == name))
+    })
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn editable_properties_match_exact_row_names() {
+        let properties = [AttrValue::from("memory"), AttrValue::from("scsi0")];
+        assert!(property_is_editable(None, Some("scsi1")));
+        assert!(property_is_editable(Some(&properties), Some("scsi0")));
+        assert!(!property_is_editable(Some(&properties), Some("scsi1")));
+        assert!(!property_is_editable(Some(&properties), None));
+        assert!(!property_is_editable(Some(&[]), Some("memory")));
+    }
+}
+
 /// Pending configuration data
 ///
 /// The PVE interface often returns `<Vec<QemuPendingConfigValue>>`, which

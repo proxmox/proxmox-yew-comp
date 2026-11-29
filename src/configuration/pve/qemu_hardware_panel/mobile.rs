@@ -82,7 +82,8 @@ impl PveQemuHardwarePanel {
     ) -> ListTile {
         let props = ctx.props();
 
-        let on_revert = (!props.readonly).then(|| {
+        let editable = props.can_edit_property(property.get_name().map(|name| name.as_str()));
+        let on_revert = editable.then(|| {
             Callback::from({
                 let link = ctx.link().clone();
                 let property = property.clone();
@@ -94,7 +95,7 @@ impl PveQemuHardwarePanel {
             current, pending, &property, icon, trailing, on_revert,
         );
 
-        if !props.readonly {
+        if editable && (edit_action != EditAction::Add || props.can_manage_disks()) {
             match edit_action {
                 EditAction::None => { /* do nothing  */ }
                 EditAction::Add | EditAction::Edit => {
@@ -124,28 +125,29 @@ impl PveQemuHardwarePanel {
         pending: &Value,
         property: EditableProperty,
         icon: Fa,
-        menu: Menu,
+        menu: impl Into<Option<Menu>>,
         edit_action: EditAction,
     ) -> ListTile {
         let props = ctx.props();
 
-        let menu_button: Html = MenuButton::new("")
-            .class(pwt::css::ColorScheme::Neutral)
-            .class("circle")
-            .icon_class("fa fa-ellipsis-v fa-lg")
-            .menu(menu)
-            .into();
+        let menu_button: Option<Html> = menu
+            .into()
+            .filter(|_| props.can_edit_property(property.get_name().map(|name| name.as_str())))
+            .map(|menu| {
+                MenuButton::new("")
+                    .class(pwt::css::ColorScheme::Neutral)
+                    .class("circle")
+                    .icon_class("fa fa-ellipsis-v fa-lg")
+                    .menu(menu)
+                    .into()
+            });
         self.property_tile(
             ctx,
             current,
             pending,
             property,
             icon,
-            if props.readonly {
-                html! {}
-            } else {
-                menu_button
-            },
+            menu_button,
             edit_action,
         )
     }
@@ -363,7 +365,7 @@ impl PveQemuHardwarePanel {
             pending,
             property,
             icon,
-            menu,
+            (media != PveQmIdeMedia::Disk || props.can_manage_disks()).then_some(menu),
             EditAction::Edit,
         );
         tile.set_key(name.to_string());
@@ -414,7 +416,7 @@ impl PveQemuHardwarePanel {
             pending,
             property,
             icon,
-            menu,
+            props.can_manage_disks().then_some(menu),
             EditAction::Add,
         );
         tile.set_key(name.to_string());
@@ -458,7 +460,7 @@ impl PveQemuHardwarePanel {
             pending,
             property,
             icon,
-            menu,
+            ctx.props().can_manage_disks().then_some(menu),
             EditAction::None,
         );
         tile.set_key(name.to_string());
@@ -635,7 +637,7 @@ impl PveQemuHardwarePanel {
     fn card_menu(&self, ctx: &PveQemuHardwarePanelContext, data: &PvePendingConfiguration) -> Html {
         let props = ctx.props();
 
-        if props.readonly {
+        if !props.can_manage_disks() {
             return html! {};
         }
 
@@ -777,6 +779,12 @@ impl PendingPropertyView for PveQemuHardwarePanel {
     fn changed(&mut self, ctx: &PveQemuHardwarePanelContext, old_props: &Self::Properties) -> bool {
         let props = ctx.props();
 
+        if props.editable_properties != old_props.editable_properties
+            || props.readonly != old_props.readonly
+        {
+            self.dialog = None;
+        }
+
         if props.node != old_props.node
             || props.vmid != old_props.vmid
             || props.remote != old_props.remote
@@ -788,6 +796,9 @@ impl PendingPropertyView for PveQemuHardwarePanel {
 
     fn update(&mut self, ctx: &PveQemuHardwarePanelContext, msg: Self::Message) -> bool {
         let props = ctx.props();
+        if !props.can_manage_disks() {
+            return false;
+        }
 
         let on_done = {
             let link = ctx.link().clone();

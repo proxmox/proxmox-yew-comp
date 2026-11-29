@@ -66,6 +66,13 @@ pub struct QemuHardwarePanel {
     #[builder]
     pub readonly: bool,
 
+    /// Allow edits, removal, and reverts only on rows with these property names. A listed row's
+    /// editor may change several related settings together. Adding devices and managing disks are
+    /// only available without an allowlist. `readonly` takes precedence.
+    #[prop_or_default]
+    #[builder(IntoPropValue, into_prop_value)]
+    pub editable_properties: Option<Rc<Vec<AttrValue>>>,
+
     /// Load the configuration from this callback instead of the guest's API, for example one
     /// parsed from a stored copy of the guest's configuration file. Changes would still go to the
     /// API, so combine it with `readonly`.
@@ -80,6 +87,18 @@ impl QemuHardwarePanel {
             node: node.into(),
             vmid,
         })
+    }
+
+    fn can_edit_property(&self, name: Option<&str>) -> bool {
+        !self.readonly
+            && crate::pending_property_view::property_is_editable(
+                self.editable_properties.as_deref().map(Vec::as_slice),
+                name,
+            )
+    }
+
+    fn can_manage_disks(&self) -> bool {
+        !self.readonly && self.editable_properties.is_none()
     }
 
     pub(crate) fn resize_disk_dialog(&self, name: &str) -> PropertyEditDialog {

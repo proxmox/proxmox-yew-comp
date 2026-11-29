@@ -41,6 +41,13 @@ pub struct LxcDnsPanel {
     #[prop_or_default]
     #[builder]
     pub readonly: bool,
+
+    /// Allow edits and reverts only on rows with these property names. A listed row's editor may
+    /// change several related settings together. `None` leaves all normally editable rows enabled.
+    /// `readonly` takes precedence.
+    #[prop_or_default]
+    #[builder(IntoPropValue, into_prop_value)]
+    pub editable_properties: Option<Rc<Vec<AttrValue>>>,
 }
 
 impl LxcDnsPanel {
@@ -98,6 +105,7 @@ impl Component for LxcDnsComp {
                 .class(pwt::css::FlexFit)
                 .editor_loader(editor_loader)
                 .pending_loader(pending_typed_load::<LxcConfig>(pending_url))
+                .editable_properties(props.editable_properties.clone())
                 .on_submit(on_submit)
                 .into()
         } else {
@@ -105,6 +113,7 @@ impl Component for LxcDnsComp {
                 .class(pwt::css::FlexFit)
                 .editor_loader(editor_loader)
                 .pending_loader(pending_typed_load::<LxcConfig>(pending_url))
+                .editable_properties(props.editable_properties.clone())
                 .on_submit(on_submit)
                 .into()
         }

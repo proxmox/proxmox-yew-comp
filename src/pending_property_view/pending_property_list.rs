@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use serde_json::Value;
 
+use yew::html::IntoPropValue;
 use yew::virtual_dom::{Key, VComp, VNode};
 
 use pwt::prelude::*;
@@ -16,8 +17,8 @@ use crate::layout::list_tile::title_subtitle_column;
 use crate::EditableProperty;
 
 use super::{
-    PendingPropertyView, PendingPropertyViewScopeExt, PendingPropertyViewState,
-    PvePendingConfiguration, PvePendingPropertyView,
+    property_is_editable, PendingPropertyView, PendingPropertyViewScopeExt,
+    PendingPropertyViewState, PvePendingConfiguration, PvePendingPropertyView,
 };
 
 /// Render a list of pending changes ([PvePendingConfiguration])
@@ -34,6 +35,12 @@ pub struct PendingPropertyList {
 
     /// List of property definitions
     pub properties: Rc<Vec<EditableProperty>>,
+
+    /// Allow edits and reverts only on rows with these property names. `None` allows all rows
+    /// with an editor to be edited and all rows with pending changes to be reverted.
+    #[prop_or_default]
+    #[builder(IntoPropValue, into_prop_value)]
+    pub editable_properties: Option<Rc<Vec<AttrValue>>>,
 
     /// Load property list with pending changes information.
     #[builder_cb(IntoApiLoadCallback, into_api_load_callback, PvePendingConfiguration)]
@@ -158,7 +165,11 @@ impl PvePendingPropertyList {
         property: &EditableProperty,
     ) -> ListTile {
         let props = ctx.props();
-        let readonly = props.on_submit.is_none();
+        let readonly = props.on_submit.is_none()
+            || !property_is_editable(
+                props.editable_properties.as_deref().map(Vec::as_slice),
+                property.get_name().map(|name| name.as_str()),
+            );
 
         let on_revert = (!readonly).then(|| {
             Callback::from({
@@ -214,6 +225,12 @@ impl PendingPropertyView for PvePendingPropertyList {
         old_props: &Self::Properties,
     ) -> bool {
         let props = ctx.props();
+        if props.editable_properties != old_props.editable_properties
+            || (props.on_submit.is_none() && old_props.on_submit.is_some())
+        {
+            self.dialog = None;
+        }
+
         if props.pending_loader != old_props.pending_loader {
             ctx.link().send_reload();
         }
