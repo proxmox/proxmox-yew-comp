@@ -625,6 +625,7 @@ impl PendingPropertyView for PveLxcResourcesPanel {
 fn columns() -> Rc<Vec<DataTableHeader<ResourceEntry>>> {
     Rc::new(vec![
         DataTableColumn::new(tr!("Key"))
+            .width("15em")
             .show_menu(false)
             .render(|record: &ResourceEntry| {
                 Row::new()

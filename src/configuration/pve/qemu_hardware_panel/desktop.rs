@@ -830,6 +830,7 @@ impl PendingPropertyView for PveQemuHardwarePanel {
 fn columns(props: QemuHardwarePanel) -> Rc<Vec<DataTableHeader<HardwareEntry>>> {
     Rc::new(vec![
         DataTableColumn::new(tr!("Key"))
+            .width("15em")
             .show_menu(false)
             .render(|record: &HardwareEntry| {
                 Row::new()
