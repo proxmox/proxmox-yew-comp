@@ -69,18 +69,29 @@ fn guest_base_url(
     }
 }
 
+/// URL for reading the guest configuration, including pending changes.
 pub fn guest_config_url(
     vmid: u32,
     node: &AttrValue,
     remote: &Option<AttrValue>,
     guest_type: PveGuestType,
 ) -> String {
-    let base_url = guest_base_url(vmid, node, remote, guest_type);
+    let mut url = guest_config_submit_url(vmid, node, remote, guest_type);
     if remote.is_some() {
-        format!("{base_url}/config?state=pending")
-    } else {
-        format!("{base_url}/config")
+        url.push_str("?state=pending");
     }
+    url
+}
+
+/// URL for updating the guest configuration. Only reads accept the `state` query parameter.
+pub fn guest_config_submit_url(
+    vmid: u32,
+    node: &AttrValue,
+    remote: &Option<AttrValue>,
+    guest_type: PveGuestType,
+) -> String {
+    let base_url = guest_base_url(vmid, node, remote, guest_type);
+    format!("{base_url}/config")
 }
 
 pub fn guest_pending_url(
@@ -131,4 +142,27 @@ pub fn guest_move_disk_url(
     };
     let base_url = guest_base_url(vmid, node, remote, guest_type);
     format!("{base_url}/{name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_remote_config_reads_request_pending_state() {
+        let node = "node1".into();
+        let remote = Some("remote1".into());
+        assert_eq!(
+            guest_config_url(100, &node, &remote, PveGuestType::Qemu),
+            "/pve/remotes/remote1/qemu/100/config?state=pending",
+        );
+        assert_eq!(
+            guest_config_submit_url(100, &node, &remote, PveGuestType::Lxc),
+            "/pve/remotes/remote1/lxc/100/config",
+        );
+        assert_eq!(
+            guest_config_url(100, &node, &None, PveGuestType::Lxc),
+            guest_config_submit_url(100, &node, &None, PveGuestType::Lxc),
+        );
+    }
 }

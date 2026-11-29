@@ -11,7 +11,7 @@ use proxmox_deb_version::Version;
 use pwt::prelude::*;
 use pwt_macros::builder;
 
-use crate::configuration::{guest_config_url, guest_pending_url};
+use crate::configuration::{guest_config_submit_url, guest_config_url, guest_pending_url};
 use crate::form::{pve::PveGuestType, typed_load};
 use crate::pending_property_view::{pending_typed_load, PendingPropertyGrid, PendingPropertyList};
 use crate::{http_put, EditableProperty};
@@ -81,14 +81,16 @@ impl Component for LxcDnsComp {
         let editor_url =
             guest_config_url(props.vmid, &props.node, &props.remote, PveGuestType::Lxc);
 
-        let editor_loader = typed_load::<LxcConfig>(editor_url.clone());
+        let editor_loader = typed_load::<LxcConfig>(editor_url);
         let pending_url =
             guest_pending_url(props.vmid, &props.node, &props.remote, PveGuestType::Lxc);
 
         let on_submit = (!props.readonly).then(|| {
+            let url =
+                guest_config_submit_url(props.vmid, &props.node, &props.remote, PveGuestType::Lxc);
             SubmitCallback::new(move |value: Value| {
-                let url = editor_url.clone();
-                async move { http_put(url.clone(), Some(value.clone())).await }
+                let url = url.clone();
+                async move { http_put(url, Some(value)).await }
             })
         });
         if props.mobile {

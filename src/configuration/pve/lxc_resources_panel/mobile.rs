@@ -13,7 +13,7 @@ use pwt::props::{IntoOptionalInlineHtml, SubmitCallback};
 use pve_api_types::{LxcConfig, LxcConfigMpArray, LxcConfigUnusedArray};
 
 use crate::configuration::pve::guest::{confirm_delete_volume, confirm_detach_entry};
-use crate::configuration::{guest_config_url, guest_pending_url};
+use crate::configuration::{guest_config_submit_url, guest_config_url, guest_pending_url};
 use crate::form::pve::{
     lxc_cores_property, lxc_memory_property, lxc_mount_point_property, lxc_rootfs_property,
     lxc_swap_property, lxc_unused_volume_property, PveGuestType,
@@ -503,7 +503,8 @@ impl PendingPropertyView for PveLxcResourcesPanel {
     }
 
     fn on_submit(props: &Self::Properties) -> Option<SubmitCallback<Value>> {
-        let url = guest_config_url(props.vmid, &props.node, &props.remote, PveGuestType::Lxc);
+        let url =
+            guest_config_submit_url(props.vmid, &props.node, &props.remote, PveGuestType::Lxc);
         Some(super::create_on_submit(
             url,
             props.on_start_command.clone(),

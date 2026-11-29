@@ -9,7 +9,7 @@ use yew::virtual_dom::{VComp, VNode};
 use proxmox_deb_version::Version;
 use pwt::prelude::*;
 
-use crate::configuration::{guest_config_url, guest_pending_url};
+use crate::configuration::{guest_config_submit_url, guest_config_url, guest_pending_url};
 use crate::form::pve::PveGuestType;
 use crate::form::typed_load;
 use crate::http_put;
@@ -115,12 +115,14 @@ impl Component for PveLxcOptionsPanel {
         let pending_url =
             guest_pending_url(props.vmid, &props.node, &props.remote, PveGuestType::Lxc);
 
-        let loader = typed_load::<LxcConfig>(editor_url.clone());
+        let loader = typed_load::<LxcConfig>(editor_url);
 
         let on_submit = (!props.readonly).then(|| {
+            let url =
+                guest_config_submit_url(props.vmid, &props.node, &props.remote, PveGuestType::Lxc);
             SubmitCallback::new(move |value: Value| {
-                let editor_url = editor_url.clone();
-                async move { http_put(editor_url.clone(), Some(value.clone())).await }
+                let url = url.clone();
+                async move { http_put(url, Some(value)).await }
             })
         });
         if props.mobile {

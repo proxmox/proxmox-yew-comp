@@ -8,11 +8,12 @@ use yew::virtual_dom::{VComp, VNode};
 
 use pwt::prelude::*;
 
-use crate::form::typed_load;
+use crate::configuration::{guest_config_submit_url, guest_config_url, guest_pending_url};
+use crate::form::{pve::PveGuestType, typed_load};
+use crate::http_put;
 use crate::pending_property_view::{
     pending_typed_load, PendingPropertyGrid, PendingPropertyList, PvePendingConfiguration,
 };
-use crate::{http_put, percent_encoding::percent_encode_component};
 use crate::{ApiLoadCallback, EditableProperty};
 
 use proxmox_deb_version::Version;
@@ -121,46 +122,26 @@ impl Component for PveQemuOptionsPanel {
     fn view(&self, ctx: &Context<Self>) -> Html {
         let props = ctx.props();
 
-        let editor_url = if let Some(remote) = &props.remote {
-            format!(
-                "/pve/remotes/{}/qemu/{}/config?state=pending",
-                percent_encode_component(remote),
-                props.vmid
-            )
-        } else {
-            format!(
-                "/nodes/{}/qemu/{}/config",
-                percent_encode_component(&props.node),
-                props.vmid
-            )
-        };
-
-        let pending_url = if let Some(remote) = &props.remote {
-            format!(
-                "/pve/remotes/{}/qemu/{}/pending",
-                percent_encode_component(remote),
-                props.vmid
-            )
-        } else {
-            format!(
-                "/nodes/{}/qemu/{}/pending",
-                percent_encode_component(&props.node),
-                props.vmid
-            )
-        };
-
         let (pending_loader, editor_loader) = match &props.loader {
             Some(loader) => (loader.clone(), None),
-            None => (
-                pending_typed_load::<QemuConfig>(pending_url),
-                Some(typed_load::<QemuConfig>(editor_url.clone())),
-            ),
+            None => {
+                let config_url =
+                    guest_config_url(props.vmid, &props.node, &props.remote, PveGuestType::Qemu);
+                let pending_url =
+                    guest_pending_url(props.vmid, &props.node, &props.remote, PveGuestType::Qemu);
+                (
+                    pending_typed_load::<QemuConfig>(pending_url),
+                    Some(typed_load::<QemuConfig>(config_url)),
+                )
+            }
         };
 
         let on_submit = (!props.readonly).then(|| {
+            let url =
+                guest_config_submit_url(props.vmid, &props.node, &props.remote, PveGuestType::Qemu);
             SubmitCallback::new(move |value: Value| {
-                let editor_url = editor_url.clone();
-                async move { http_put(editor_url.clone(), Some(value.clone())).await }
+                let url = url.clone();
+                async move { http_put(url, Some(value)).await }
             })
         });
 

@@ -25,7 +25,7 @@ use pve_api_types::{
 use crate::configuration::pve::guest::{
     confirm_delete_volume, confirm_detach_entry, confirm_remove_entry,
 };
-use crate::configuration::{guest_config_url, guest_pending_url};
+use crate::configuration::{guest_config_submit_url, guest_config_url, guest_pending_url};
 use crate::form::pve::{
     qemu_bios_property, qemu_cdrom_property, qemu_disk_property, qemu_display_property,
     qemu_efidisk_property, qemu_machine_property, qemu_memory_property, qemu_network_property,
@@ -399,8 +399,8 @@ impl PendingPropertyView for PveQemuHardwarePanel {
             move |_| link.send_redraw()
         });
 
-        let editor_url =
-            guest_config_url(props.vmid, &props.node, &props.remote, PveGuestType::Qemu);
+        let submit_url =
+            guest_config_submit_url(props.vmid, &props.node, &props.remote, PveGuestType::Qemu);
 
         Self {
             view_state: PendingPropertyViewState::default(),
@@ -408,7 +408,7 @@ impl PendingPropertyView for PveQemuHardwarePanel {
             columns: columns(props.readonly),
             selection,
             async_submit: super::create_on_submit(
-                editor_url,
+                submit_url,
                 props.on_start_command.clone(),
                 true,
                 5,
@@ -788,7 +788,8 @@ impl PendingPropertyView for PveQemuHardwarePanel {
     }
 
     fn on_submit(props: &Self::Properties) -> Option<SubmitCallback<Value>> {
-        let url = guest_config_url(props.vmid, &props.node, &props.remote, PveGuestType::Qemu);
+        let url =
+            guest_config_submit_url(props.vmid, &props.node, &props.remote, PveGuestType::Qemu);
         Some(super::create_on_submit(
             url,
             props.on_start_command.clone(),

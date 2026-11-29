@@ -19,15 +19,13 @@ use pwt::state::{Selection, Store};
 
 use pwt_macros::builder;
 
-use crate::form::pve::lxc_network_property;
+use crate::configuration::{guest_config_submit_url, guest_config_url};
+use crate::form::pve::{lxc_network_property, PveGuestType};
 use crate::form::typed_load;
-use crate::{
-    configuration::guest_config_url, form::pve::PveGuestType, LoadableComponent,
-    LoadableComponentContext, LoadableComponentScopeExt,
-};
 use crate::{
     http_put, ConfirmButton, LoadableComponentMaster, LoadableComponentState, PropertyEditDialog,
 };
+use crate::{LoadableComponent, LoadableComponentContext, LoadableComponentScopeExt};
 
 #[derive(Clone, PartialEq, Properties)]
 #[builder]
@@ -110,11 +108,13 @@ impl LxcNetworkComp {
         );
 
         let url = guest_config_url(props.vmid, &props.node, &props.remote, PveGuestType::Lxc);
-        let loader = typed_load::<LxcConfig>(url.clone());
+        let loader = typed_load::<LxcConfig>(url);
         let on_submit = (!props.readonly).then(|| {
+            let url =
+                guest_config_submit_url(props.vmid, &props.node, &props.remote, PveGuestType::Lxc);
             SubmitCallback::new(move |value: Value| {
                 let url = url.clone();
-                async move { http_put(url.clone(), Some(value.clone())).await }
+                async move { http_put(url, Some(value)).await }
             })
         });
         PropertyEditDialog::from(property.clone())
@@ -182,8 +182,12 @@ impl LoadableComponent for LxcNetworkComp {
         match msg {
             Msg::SelectionChange => true,
             Msg::Remove(key) => {
-                let url =
-                    guest_config_url(props.vmid, &props.node, &props.remote, PveGuestType::Lxc);
+                let url = guest_config_submit_url(
+                    props.vmid,
+                    &props.node,
+                    &props.remote,
+                    PveGuestType::Lxc,
+                );
 
                 self.spawn(async move {
                     let param = json!({ "delete": [ key.to_string() ]});
