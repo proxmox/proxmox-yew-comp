@@ -182,7 +182,13 @@ pub fn qemu_sockets_cores_property(
     )
     .required(true)
     .advanced_checkbox(!mobile)
-    .revert_keys(Rc::new(KEYS.iter().map(|s| AttrValue::from(*s)).collect()))
+    .revert_keys(Rc::new(
+        KEYS.iter()
+            .copied()
+            .filter(|&key| key != "affinity" || (user_is_root && !mobile))
+            .map(AttrValue::from)
+            .collect(),
+    ))
     .renderer(renderer)
     .render_input_panel(if mobile {
         socket_cores_input_panel(node, remote, mobile)
