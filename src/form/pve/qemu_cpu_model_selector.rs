@@ -74,8 +74,8 @@ async fn get_cpu_model_list(props: QemuCpuModelSelector) -> Result<Vec<QemuCpuMo
     let url = if let Some(remote) = &props.remote {
         format!(
             "/pve/remotes/{}/nodes/{}/capabilities/qemu/cpu",
-            percent_encode_component(node),
             percent_encode_component(remote),
+            percent_encode_component(node),
         )
     } else {
         format!(
