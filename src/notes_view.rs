@@ -6,12 +6,13 @@ use anyhow::Error;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use yew::html::IntoPropValue;
 use yew::virtual_dom::{VComp, VNode};
 
 use pwt::prelude::*;
 use pwt::props::{IntoSubmitCallback, SubmitCallback};
 use pwt::widget::form::{FormContext, TextArea};
-use pwt::widget::{Button, Column, Container, Toolbar};
+use pwt::widget::{Button, Column, Container, Toolbar, Tooltip};
 
 use proxmox_client::ApiResponseData;
 
@@ -22,9 +23,11 @@ use crate::{
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct NotesWithDigest {
-    notes: String,
+    /// The notes text.
+    pub notes: String,
+    /// The optional digest for detecting concurrent changes.
     #[serde(skip_serializing_if = "Option::is_none")]
-    digest: Option<Value>,
+    pub digest: Option<Value>,
 }
 
 async fn load_notes_property(
@@ -64,6 +67,12 @@ pub struct NotesView {
     #[builder_cb(IntoSubmitCallback, into_submit_callback, NotesWithDigest)]
     #[prop_or_default]
     pub on_submit: Option<SubmitCallback<NotesWithDigest>>,
+
+    /// Show a disabled Edit action with this reason as its tooltip, even without a submit callback.
+    /// If unset, Edit is shown and enabled only when `on_submit` is set.
+    #[prop_or_default]
+    #[builder(IntoPropValue, into_prop_value)]
+    pub edit_disabled_reason: Option<AttrValue>,
 }
 
 impl NotesView {
@@ -165,19 +174,38 @@ impl LoadableComponent for ProxmoxNotesView {
             }
         }
     }
+    fn changed(
+        &mut self,
+        ctx: &LoadableComponentContext<Self>,
+        _old_props: &Self::Properties,
+    ) -> bool {
+        let props = ctx.props();
+        if self.dialog_state().is_some()
+            && (props.edit_disabled_reason.is_some() || props.on_submit.is_none())
+        {
+            ctx.link().change_view(None);
+        }
+        true
+    }
+
     fn toolbar(&self, ctx: &LoadableComponentContext<Self>) -> Option<Html> {
         let props = ctx.props();
-        props.on_submit.is_some().then_some(
+        let reason = &props.edit_disabled_reason;
+        (props.on_submit.is_some() || reason.is_some()).then(|| {
             Toolbar::new()
                 .class("pwt-w-100")
                 .class("pwt-overflow-hidden")
                 .class("pwt-border-bottom")
                 .with_child(
-                    Button::new(tr!("Edit"))
-                        .on_activate(ctx.link().change_view_callback(|_| ViewState::EditNotes)),
+                    Tooltip::new(
+                        Button::new(tr!("Edit"))
+                            .disabled(reason.is_some())
+                            .on_activate(ctx.link().change_view_callback(|_| ViewState::EditNotes)),
+                    )
+                    .tip(reason.clone()),
                 )
-                .into(),
-        )
+                .into()
+        })
     }
 
     fn main_view(&self, _ctx: &LoadableComponentContext<Self>) -> Html {
@@ -195,6 +223,9 @@ impl LoadableComponent for ProxmoxNotesView {
         view_state: &Self::ViewState,
     ) -> Option<Html> {
         let props = ctx.props();
+        if props.edit_disabled_reason.is_some() || props.on_submit.is_none() {
+            return None;
+        }
         match view_state {
             ViewState::EditNotes => {
                 let dialog = EditWindow::new(tr!("Edit") + ": " + &tr!("Notes"))
