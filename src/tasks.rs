@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -50,12 +51,17 @@ pub struct Tasks {
     #[prop_or_default]
     pub extra_filter: Option<(AttrValue, Html)>,
 
-    /// Additional fixed filter that cannot be changed or cleared
-    ///
-    /// this can be useful when filtering for e.g. node/remote/etc.
+    /// A fixed filter that cannot be changed or cleared in the UI.
+    /// It takes precedence over a matching key in `fixed_filters`.
     #[prop_or_default]
     #[builder(IntoPropValue, into_prop_value)]
     pub fixed_filter: Option<(String, String)>,
+
+    /// Fixed filters to include in every request, overriding filters from the UI.
+    /// Defaults to an empty list. If a key occurs more than once, the last value wins.
+    #[prop_or_default]
+    #[builder]
+    pub fixed_filters: Vec<(String, String)>,
 
     /// The base url, default is `/nodes/<nodename>/tasks`.
     #[prop_or_default]
@@ -100,6 +106,12 @@ impl Tasks {
     fn get_nodename(&self) -> String {
         self.nodename.as_deref().unwrap_or("localhost").to_string()
     }
+
+    fn apply_fixed_filters(&self, filter: &mut serde_json::Value) {
+        for (key, value) in self.fixed_filters.iter().chain(self.fixed_filter.iter()) {
+            filter[key] = value.clone().into();
+        }
+    }
 }
 
 #[derive(Copy, Clone, PartialEq)]
@@ -111,7 +123,7 @@ pub enum Msg {
     ToggleFilter,
     LoadBatch(bool), // fresh load
     RefreshClicked,
-    LoadFinished(bool), // no more tasks available
+    LoadFinished(u64, bool), // request generation, no more tasks available
     UpdateFilter,
     ShowTask,
 }
@@ -126,6 +138,7 @@ pub struct ProxmoxTasks {
     no_more_tasks: bool,
     last_filter: serde_json::Value,
     load_timeout: Option<Timeout>,
+    load_generation: Rc<Cell<u64>>,
     columns: Rc<Vec<DataTableHeader<TaskListItem>>>,
 }
 
@@ -221,6 +234,7 @@ impl LoadableComponent for ProxmoxTasks {
             fresh_load: true,
             no_more_tasks: false,
             load_timeout: None,
+            load_generation: Rc::new(Cell::new(0)),
             columns: Self::columns(ctx),
         }
     }
@@ -273,18 +287,24 @@ impl LoadableComponent for ProxmoxTasks {
 
         filter["limit"] = BATCH_LIMIT.into();
 
-        // add fixed filter
-        if let Some((key, value)) = props.fixed_filter.clone() {
-            filter[key] = value.into();
-        }
+        props.apply_fixed_filters(&mut filter);
 
         let link = ctx.link().clone();
+        let load_generation = self.load_generation.clone();
+        let generation = load_generation.get();
         Box::pin(async move {
-            let mut data: Vec<_> = crate::http_get(&path, Some(filter)).await?;
+            let result = crate::http_get(&path, Some(filter)).await;
+            if load_generation.get() != generation {
+                return Ok(());
+            }
+            let mut data: Vec<_> = result?;
             // send this before updating the store: rendering the new rows can
             // trigger a LoadBatch for the next batch, which must already see
             // the updated no_more_tasks state
-            link.send_message(Msg::LoadFinished((data.len() as u64) < BATCH_LIMIT));
+            link.send_message(Msg::LoadFinished(
+                generation,
+                (data.len() as u64) < BATCH_LIMIT,
+            ));
             if until.is_none() {
                 store.write().set_data(data);
             } else {
@@ -352,9 +372,11 @@ impl LoadableComponent for ProxmoxTasks {
                 }));
                 false
             }
-            Msg::LoadFinished(no_more_tasks) => {
-                self.fresh_load = false;
-                self.no_more_tasks = no_more_tasks;
+            Msg::LoadFinished(generation, no_more_tasks) => {
+                if generation == self.load_generation.get() {
+                    self.fresh_load = false;
+                    self.no_more_tasks = no_more_tasks;
+                }
                 false
             }
             Msg::RefreshClicked => {
@@ -520,10 +542,51 @@ impl LoadableComponent for ProxmoxTasks {
         ctx: &LoadableComponentContext<Self>,
         old_props: &Self::Properties,
     ) -> bool {
-        if old_props.columns != ctx.props().columns {
+        let props = ctx.props();
+        if props.columns != old_props.columns {
             self.columns = Self::columns(ctx);
         }
+        if props.fixed_filters != old_props.fixed_filters
+            || props.fixed_filter != old_props.fixed_filter
+            || props.base_url != old_props.base_url
+            || props.nodename != old_props.nodename
+        {
+            // Discard in-flight results before starting a fresh batch with the new scope.
+            self.load_generation.set(self.load_generation.get() + 1);
+            self.load_timeout = None;
+            self.fresh_load = true;
+            self.no_more_tasks = true;
+            self.selection.clear();
+            self.store.clear();
+            if self.dialog_state().is_some() {
+                ctx.link().change_view(None);
+            }
+            ctx.link().send_reload();
+        }
         true
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::Tasks;
+    use serde_json::json;
+
+    #[test]
+    fn fixed_filters_override_form_filters_and_keep_single_filter() {
+        let mut filter = json!({ "remote": "other", "typefilter": "sync" });
+        Tasks::new()
+            .fixed_filters(vec![
+                ("remote".into(), "first".into()),
+                ("remote".into(), "pve1".into()),
+                ("vmid".into(), "123".into()),
+            ])
+            .fixed_filter(("vmid".into(), "100".into()))
+            .apply_fixed_filters(&mut filter);
+        assert_eq!(
+            filter,
+            json!({ "remote": "pve1", "vmid": "100", "typefilter": "sync" }),
+        );
     }
 }
 
