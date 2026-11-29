@@ -450,12 +450,14 @@ fn columns() -> Rc<Vec<DataTableHeader<NetworkEntry>>> {
             .into(),
         DataTableColumn::new(tr!("VLAN Tag"))
             .width("minmax(80px, auto)")
+            .hidden(true)
             .render(|item: &NetworkEntry| {
                 html! { item.config.tag.map(|tag| tag.to_string()).unwrap_or_default()}
             })
             .into(),
         DataTableColumn::new(tr!("MAC address"))
             .width("minmax(160px,1fr)")
+            .hidden(true)
             .render(|item: &NetworkEntry| {
                 html! { item.config.hwaddr.as_deref().unwrap_or("")}
             })
@@ -468,18 +470,21 @@ fn columns() -> Rc<Vec<DataTableHeader<NetworkEntry>>> {
             .into(),
         DataTableColumn::new(tr!("Gateway"))
             .width("minmax(150px,1fr)")
+            .hidden(true)
             .render(move |item: &NetworkEntry| {
                 render_two_lines(item.config.gw.as_ref(), item.config.gw6.as_ref())
             })
             .into(),
         DataTableColumn::new(tr!("MTU"))
             .width("minmax(80px, auto)")
+            .hidden(true)
             .render(|item: &NetworkEntry| {
                 html! { item.config.mtu.map(|mtu| mtu.to_string()).unwrap_or_default()}
             })
             .into(),
         DataTableColumn::new(tr!("Disconnected"))
             .width("minmax(80px, auto)")
+            .hidden(true)
             .render({
                 let yes_text = tr!("Yes");
                 let no_text = tr!("No");
