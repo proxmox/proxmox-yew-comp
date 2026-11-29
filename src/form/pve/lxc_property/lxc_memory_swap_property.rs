@@ -9,17 +9,18 @@ use crate::{EditableProperty, PropertyEditorState, RenderPropertyInputPanelFn};
 
 const MEMORY_PN: &str = "memory";
 const SWAP_PN: &str = "swap";
-const DEFAULT_MEMORY: u64 = 512;
+const DEFAULT_MEMORY: f64 = 512.0;
+const MIB: f64 = (1024 * 1024) as f64;
 
 fn renderer(_name: &str, value: &Value, _record: &Value) -> Html {
     match value {
         Value::Null => Container::new()
             .class(pwt::css::Opacity::Half)
-            .with_child(DEFAULT_MEMORY)
+            .with_child(HumanByte::new_binary(DEFAULT_MEMORY * MIB))
             .into(),
         Value::Number(memory) => {
             if let Some(memory) = memory.as_f64() {
-                HumanByte::new_binary(memory).into()
+                HumanByte::new_binary(memory * MIB).into()
             } else {
                 memory.to_string().into()
             }
