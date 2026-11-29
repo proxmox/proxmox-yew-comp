@@ -150,7 +150,11 @@ pub fn qemu_memory_property(mobile: bool) -> EditableProperty {
 
             if !form_ctx.read().get_field_checked("_use_ballooning") {
                 data["balloon"] = 0.into(); // value 0 disables ballooning
-                data["shares"] = Value::Null; // delete shares
+                data["shares"] = Value::Null;
+            } else if data["_current"].is_u64() && data["balloon"] == data["_current"] {
+                // An explicit balloon target is applied immediately, even if memory stays pending.
+                data["balloon"] = Value::Null;
+                data["shares"] = Value::Null;
             }
 
             property_string_from_parts::<QemuConfigMemory>(&mut data, "memory", true)?;
