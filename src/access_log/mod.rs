@@ -965,7 +965,12 @@ impl LoadableComponent for ProxmoxAccessLog {
             )
             .with_child({
                 let form_context = self.filter_form_context.clone();
-                Button::new(tr!("Clear Filter ({})", dirty_count))
+                let label = if dirty_count == 0 {
+                    tr!("Clear Filter")
+                } else {
+                    tr!("Clear Filter ({})", dirty_count)
+                };
+                Button::new(label)
                     .disabled(dirty_count == 0)
                     .onclick(move |_| form_context.write().reset_form())
             })
