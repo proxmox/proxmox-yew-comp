@@ -206,11 +206,24 @@ pub fn qemu_sockets_cores_property(
             &state.record,
             &state.form_ctx,
         )?;
-        if record["_cputype"] == Value::Null {
-            // PVE API actually requires this value to be set!
-            record["_cputype"] = "kvm64".into();
-        }
+        let model_unset = record["_cputype"].as_str().is_none_or(str::is_empty);
         property_string_from_parts::<PveVmCpuConf>(&mut record, "cpu", true)?;
+        if let Some(cpu) = record["cpu"].as_str().filter(|value| !value.is_empty()) {
+            if model_unset {
+                // Keep an explicit model when additional CPU options need to be written.
+                record["cpu"] = format!("kvm64,{cpu}").into();
+            } else if cpu == "kvm64"
+                && state.record["arch"]
+                    .as_str()
+                    .is_none_or(|arch| arch == "x86_64")
+                && state.record["kvm"].as_bool() != Some(false)
+            {
+                record["cpu"] = Value::Null;
+            }
+        }
+        if record["numa"] == Value::Bool(false) {
+            record["numa"] = Value::Null;
+        }
         let record = delete_empty_values(&record, KEYS, false);
         Ok(record)
     })
@@ -328,6 +341,10 @@ pub fn qemu_kernel_scheduler_property(user_is_root: bool, mobile: bool) -> Edita
                 if cpulimit == 0.0 {
                     record["cpulimit"] = Value::Null;
                 }
+            }
+
+            if record["numa"] == Value::Bool(false) {
+                record["numa"] = Value::Null;
             }
 
             let record = delete_empty_values(

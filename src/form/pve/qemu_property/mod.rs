@@ -6,7 +6,7 @@ use regex::Regex;
 use serde_json::Value;
 
 use pwt::prelude::*;
-use pwt::widget::form::{Field, Number};
+use pwt::widget::form::{Combobox, Field, Number};
 use pwt::widget::{Column, InputPanel};
 
 use crate::SchemaValidation;
@@ -14,12 +14,13 @@ use crate::SchemaValidation;
 use pve_api_types::{QemuConfig, StorageContent};
 
 use crate::form::pve::{
-    format_hotplug_feature, format_qemu_ostype, BootDeviceList, HotplugFeatureSelector,
-    PveStorageSelector, QemuOstypeSelector,
+    format_hotplug_feature, format_qemu_ostype, guest_boolean_property, BootDeviceList,
+    HotplugFeatureSelector, PveStorageSelector, QemuOstypeSelector,
 };
 use crate::form::{delete_empty_values, property_string_load_hook, property_string_submit_hook};
 
 use crate::pve_api_types::QemuConfigStartup;
+use crate::utils::render_boolean;
 use crate::{EditableProperty, PropertyEditorState, RenderPropertyInputPanelFn};
 
 mod qemu_disk_property;
@@ -125,7 +126,7 @@ fn render_string_input_panel(
 }
 
 pub fn qemu_onboot_property(mobile: bool) -> EditableProperty {
-    EditableProperty::new_bool("onboot", tr!("Start on boot"), false, mobile).required(true)
+    guest_boolean_property("onboot", tr!("Start on boot"), false, mobile)
 }
 
 pub fn qemu_tablet_property(mobile: bool) -> EditableProperty {
@@ -145,12 +146,60 @@ pub fn qemu_freeze_property(mobile: bool) -> EditableProperty {
 }
 
 pub fn qemu_localtime_property(mobile: bool) -> EditableProperty {
-    EditableProperty::new_bool("localtime", tr!("Use local time for RTC"), false, mobile)
+    let title = tr!("Use local time for RTC");
+    let default_label = tr!("Default (Enabled for Windows)");
+    EditableProperty::new("localtime", title.clone())
         .required(true)
+        .renderer({
+            let default_label = default_label.clone();
+            move |_, value, _| match value {
+                Value::Null => default_label.clone().into(),
+                Value::Bool(value) => render_boolean(*value).into(),
+                Value::Number(value) if matches!(value.as_u64(), Some(0 | 1)) => {
+                    render_boolean(value.as_u64() == Some(1)).into()
+                }
+                _ => value.into(),
+            }
+        })
+        .render_input_panel(move |_| {
+            InputPanel::new()
+                .mobile(mobile)
+                .class(pwt::css::FlexFit)
+                .padding_x(2)
+                .with_field(
+                    title.clone(),
+                    Combobox::from_key_value_pairs([
+                        ("default", default_label.clone()),
+                        ("on", render_boolean(true)),
+                        ("off", render_boolean(false)),
+                    ])
+                    .name("localtime")
+                    .default("default"),
+                )
+                .into()
+        })
+        .load_hook(|mut record: Value| {
+            record["localtime"] = match record["localtime"].as_bool() {
+                Some(true) => "on",
+                Some(false) => "off",
+                None => "default",
+            }
+            .into();
+            Ok(record)
+        })
+        .submit_hook(|state: PropertyEditorState| {
+            let mut data = state.get_submit_data();
+            data["localtime"] = match data["localtime"].as_str() {
+                Some("on") => Value::Bool(true),
+                Some("off") => Value::Bool(false),
+                _ => Value::Null,
+            };
+            Ok(delete_empty_values(&data, &["localtime"], false))
+        })
 }
 
 pub fn qemu_protection_property(mobile: bool) -> EditableProperty {
-    EditableProperty::new_bool("protection", tr!("Protection"), false, mobile).required(true)
+    guest_boolean_property("protection", tr!("Protection"), false, mobile)
 }
 
 pub fn qemu_name_property(vmid: u32, mobile: bool) -> EditableProperty {

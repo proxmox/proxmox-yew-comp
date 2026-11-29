@@ -87,6 +87,23 @@ pub enum PveGuestType {
     Lxc,
 }
 
+fn guest_boolean_property(
+    name: &'static str,
+    title: impl Into<pwt::prelude::AttrValue>,
+    default: bool,
+    mobile: bool,
+) -> crate::EditableProperty {
+    crate::EditableProperty::new_bool(name, title, default, mobile)
+        .required(true)
+        .submit_hook(move |state: crate::PropertyEditorState| {
+            let mut data = state.get_submit_data();
+            if data[name] == Value::Bool(default) {
+                data[name] = Value::Null;
+            }
+            Ok(super::delete_empty_values(&data, &[name], false))
+        })
+}
+
 fn parse_unused_key(key: &str) -> Option<usize> {
     if let Some(key) = key.strip_prefix("unused") {
         if let Ok(id) = key.parse::<usize>() {

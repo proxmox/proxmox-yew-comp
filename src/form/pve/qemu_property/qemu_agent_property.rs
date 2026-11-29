@@ -148,7 +148,18 @@ pub fn qemu_agent_property(mobile: bool) -> EditableProperty {
                         }
                     }
                 }
-                property_string_from_parts::<QemuConfigAgent>(&mut data, &name, true)?;
+                let agent = property_string_from_parts::<QemuConfigAgent>(&mut data, &name, true)?;
+                if let Some(agent) = agent {
+                    if !agent.enabled
+                        && agent.ty.is_none()
+                        && agent.fstrim_cloned_disks.is_none()
+                        && agent.freeze_fs.is_none()
+                        && agent.sync_time_on_resume.is_none()
+                        && agent.additional_properties.is_empty()
+                    {
+                        data[&name] = Value::Null;
+                    }
+                }
                 Ok(delete_empty_values(&data, &[&name], false))
             }
         })

@@ -28,6 +28,7 @@ use pwt::widget::{Column, InputPanel};
 use serde_json::Value;
 
 use crate::form::delete_empty_values;
+use crate::form::pve::guest_boolean_property;
 use crate::utils::render_boolean;
 use crate::SchemaValidation;
 use crate::{EditableProperty, PropertyEditorState, RenderPropertyInputPanelFn};
@@ -88,7 +89,7 @@ fn render_string_input_panel(
 }
 
 pub fn lxc_console_property(mobile: bool) -> EditableProperty {
-    EditableProperty::new_bool("console", "/dev/console", true, mobile).required(true)
+    guest_boolean_property("console", "/dev/console", true, mobile)
 }
 
 pub fn lxc_unpriviledged_property() -> EditableProperty {
