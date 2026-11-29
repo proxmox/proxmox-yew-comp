@@ -64,6 +64,12 @@ pub use bond_xmit_hash_policy_selector::{
     BondXmitHashPolicySelector, ProxmoxBondXmitHashPolicySelector,
 };
 
+mod bulk_guest_action_window;
+pub use bulk_guest_action_window::{
+    bulk_guest_action_menu, BulkGuestAction, BulkGuestActionWindow, BulkGuestItem,
+    BulkGuestOptions, BulkGuestSubmit, BulkTargetNodeSelectorArgs, ProxmoxBulkGuestActionWindow,
+};
+
 pub mod ceph;
 
 pub mod common_api_types;

@@ -81,7 +81,7 @@ mod pve_storage_selector;
 pub use pve_storage_selector::PveStorageSelector;
 use serde_json::Value;
 
-#[derive(PartialEq, Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub enum PveGuestType {
     Qemu,
     Lxc,
