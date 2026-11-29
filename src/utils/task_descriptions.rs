@@ -184,6 +184,16 @@ pub fn register_pve_tasks() {
     register_task_description("startall", tr!("Bulk start VMs and Containers"));
     register_task_description("stopall", tr!("Bulk shutdown VMs and Containers"));
     register_task_description("suspendall", tr!("Suspend all VMs"));
+    // Proxmox VE 9.0.13-9.0.16 named cluster-wide bulk tasks without the hyphen.
+    for (action, description) in [
+        ("migrate", tr!("Bulk migrate VMs and Containers")),
+        ("shutdown", tr!("Bulk shutdown VMs and Containers")),
+        ("start", tr!("Bulk start VMs and Containers")),
+        ("suspend", tr!("Bulk suspend VMs")),
+    ] {
+        register_task_description(format!("bulk-{action}"), description.clone());
+        register_task_description(format!("bulk{action}"), description);
+    }
     register_task_description("unknownimgdel", tr!("Destroy image from unknown guest"));
     register_task_description("wipedisk", ("Device", tr!("Wipe Disk")));
     register_task_description("vncproxy", ("VM/CT", tr!("Console")));
