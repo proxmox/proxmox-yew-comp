@@ -6,6 +6,10 @@ use yew::Html;
 
 use super::graph_space::{CoordinateRange, GraphSpace};
 
+/// Approximate width of a character of the label font (digits, colons and dashes), used to keep
+/// the time labels inside the graph.
+const LABEL_CHAR_WIDTH: f64 = 8.0;
+
 /// Holds the coordinates and path for the rrd grid and labels, so we don't have to recalculate
 /// them too often
 pub(crate) struct RrdGrid {
@@ -15,6 +19,7 @@ pub(crate) struct RrdGrid {
 
     x0: f64,
     y0: f64,
+    width: f64,
 }
 
 pub type XPoints = Vec<(f64, i64)>;
@@ -35,6 +40,7 @@ impl RrdGrid {
             grid_path,
             x0,
             y0,
+            width: graph_space.get_width() as f64,
         }
     }
 
@@ -65,33 +71,34 @@ impl RrdGrid {
             );
         }
 
+        // Center every label on its tick, and omit any edge label that would extend past the graph
+        // instead of shifting it inward into its neighbor.
+        let fits = |x: f64, text: &str| {
+            let half = text.chars().count() as f64 * LABEL_CHAR_WIDTH / 2.0;
+            x - half >= 0.0 && x + half <= self.width
+        };
         let mut last_date = String::new();
-        for (index, (x, t)) in self.x_points.iter().enumerate() {
+        for (x, t) in self.x_points.iter() {
             let (time, date) = format_time(*t);
-            let anchor = if index == 0 {
-                "start"
-            } else if index == self.x_points.len() - 1 {
-                "end"
-            } else {
-                "middle"
-            };
 
-            time_labels.push(
-                Text::new(time)
-                    .class("pwt-rrd-label-text")
-                    .position(*x as f32, self.y0 as f32)
-                    .dy(SvgLength::Px(10.0))
-                    .attribute("text-anchor", anchor)
-                    .into(),
-            );
+            if fits(*x, &time) {
+                time_labels.push(
+                    Text::new(time)
+                        .class("pwt-rrd-label-text")
+                        .position(*x as f32, self.y0 as f32)
+                        .dy(SvgLength::Px(10.0))
+                        .attribute("text-anchor", "middle")
+                        .into(),
+                );
+            }
 
-            if date != last_date {
+            if date != last_date && fits(*x, &date) {
                 time_labels.push(
                     Text::new(date.clone())
                         .class("pwt-rrd-label-text")
                         .position(*x as f32, self.y0 as f32)
                         .dy(SvgLength::Px(10.0 + 16.0))
-                        .attribute("text-anchor", anchor)
+                        .attribute("text-anchor", "middle")
                         .into(),
                 );
 
@@ -168,36 +175,49 @@ mod tests {
     }
 
     #[test]
-    fn time_labels_anchor_inwards_without_moving_ticks() {
+    fn time_labels_are_centered_and_stay_inside_the_graph() {
         for (width, times) in [(320, [0, 360]), (800, [0, 360]), (800, [1, 359])] {
             let mut space = GraphSpace::default();
             space.set_width(width);
             space.update(&times, &[], true, false);
             let grid = RrdGrid::new(&space);
-            let (_, labels) = grid.to_label_list(
-                |v| v.to_string(),
-                |t| (format!("time {t}"), format!("date {t}")),
-            );
+            let (_, labels) =
+                grid.to_label_list(|v| v.to_string(), |t| (format!("{t}"), format!("date {t}")));
 
             assert!(grid.x_points.len() > 2);
-            assert_eq!(labels.len(), grid.x_points.len() * 2);
-            for (point, pair) in grid.x_points.iter().zip(labels.chunks_exact(2)) {
-                let (x, time) = point;
-                assert_eq!(*x, space.compute_x(*time));
-                for label in pair {
-                    assert_eq!(attribute(label, "x"), SvgLength::from(*x).to_string());
-                }
-            }
-            for label in &labels[..2] {
-                assert_eq!(attribute(label, "text-anchor"), "start");
-            }
-            for label in &labels[2..labels.len() - 2] {
+            let tick_xs: Vec<String> = grid
+                .x_points
+                .iter()
+                .map(|(x, time)| {
+                    assert_eq!(*x, space.compute_x(*time));
+                    SvgLength::from(*x).to_string()
+                })
+                .collect();
+            for label in &labels {
                 assert_eq!(attribute(label, "text-anchor"), "middle");
+                assert!(tick_xs.iter().any(|x| x == attribute(label, "x")));
             }
-            for label in &labels[labels.len() - 2..] {
-                assert_eq!(attribute(label, "text-anchor"), "end");
-            }
+            // the ticks between the edges always get their time and date labels
+            assert!(labels.len() >= (grid.x_points.len() - 2) * 2);
         }
+    }
+
+    #[test]
+    fn a_label_that_would_leave_the_graph_is_left_out() {
+        let mut space = GraphSpace::default();
+        space.set_width(800);
+        space.update(&[0, 360], &[], true, false);
+        let grid = RrdGrid::new(&space);
+        let (last_x, _) = *grid.x_points.last().unwrap();
+        assert!(last_x + 4.0 * LABEL_CHAR_WIDTH > 800.0);
+
+        let (_, labels) = grid.to_label_list(
+            |v| v.to_string(),
+            |t| (format!("time {t}"), format!("date {t}")),
+        );
+        let last = SvgLength::from(last_x).to_string();
+        assert!(labels.iter().all(|label| attribute(label, "x") != last));
+        assert_eq!(labels.len(), (grid.x_points.len() - 1) * 2);
     }
 
     #[test]
