@@ -143,7 +143,6 @@ impl Component for QemuCpuModelSelectorComp {
                     .header_focusable(false)
                     .class(pwt::css::FlexFit),
                 )
-                .show_filter(false)
                 .selection(args.selection.clone())
                 .on_select(args.controller.on_select_callback())
                 .into()
