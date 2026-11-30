@@ -1,3 +1,18 @@
+rust-proxmox-yew-comp (0.8.33) trixie; urgency=medium
+
+  * lxc network: mark a disconnected network device in the name column, as
+    the column for that state is hidden by default.
+
+  * bulk guest actions: apply the include and exclude tag filters while
+    typing, like the name filter, add a button to clear them, and offer the
+    tags of the listed guests in a menu to pick from.
+
+  * tasks: reload the task list when the task viewer closes, so that a
+    finished task no longer shows as running. Callers can also request a
+    reload that keeps the filters and the selection.
+
+ -- Proxmox Support Team <support@proxmox.com>  Mon, 30 Nov 2026 16:23:44 +0100
+
 rust-proxmox-yew-comp (0.8.32) trixie; urgency=medium
 
   * bulk guest actions: show the question, the affected remotes, and the note
