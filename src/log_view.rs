@@ -49,6 +49,11 @@ pub struct LogPage {
 const PAGE_HEIGHT: u64 = 500;
 const PAGE_LOAD_DELAY: u32 = 20; // Load delay in milliseconds
 
+fn last_page(total: u64) -> u64 {
+    // At a page boundary, PVE skips `start` lines but PBS and PDM include line `start`.
+    total / PAGE_HEIGHT
+}
+
 fn epoch_to_syslog_api(epoch: i64) -> String {
     let date = js_sys::Date::new_0();
     date.set_time((epoch as f64) * 1000.0);
@@ -172,8 +177,16 @@ pub enum Msg {
     Reload,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum FinalRead {
+    Idle,
+    Waiting,
+    Reading(u64),
+}
+
 struct PageRequests<T> {
     pending: HashMap<u64, T>,
+    final_read: FinalRead,
     reported: (usize, bool),
 }
 
@@ -181,12 +194,15 @@ impl<T> PageRequests<T> {
     fn new() -> Self {
         Self {
             pending: HashMap::new(),
+            final_read: FinalRead::Idle,
             reported: (0, false),
         }
     }
 
     fn reconcile(&mut self, required: &HashSet<u64>, mut load: impl FnMut(u64) -> Option<T>) {
-        self.pending.retain(|page, _| required.contains(page));
+        self.pending.retain(|page, _| {
+            required.contains(page) || self.final_read == FinalRead::Reading(*page)
+        });
         for &page in required {
             if let Entry::Vacant(entry) = self.pending.entry(page) {
                 if let Some(request) = load(page) {
@@ -194,6 +210,35 @@ impl<T> PageRequests<T> {
                 }
             }
         }
+    }
+
+    fn start_final_if_ready(&mut self, total: u64, load: impl FnOnce(u64) -> T) {
+        // Even a pending read of the right page may have started before the task stopped.
+        if self.final_read == FinalRead::Waiting && self.pending.is_empty() {
+            let page = last_page(total);
+            self.final_read = FinalRead::Reading(page);
+            self.pending.insert(page, load(page));
+        }
+    }
+
+    fn finish(&mut self, page: u64, total: Option<u64>, load: impl FnOnce(u64, u32) -> T) -> bool {
+        self.pending.remove(&page);
+        if self.final_read != FinalRead::Reading(page) {
+            return false;
+        }
+        let (next, delay) = match total.map(last_page) {
+            Some(last) if last == page => {
+                self.final_read = FinalRead::Idle;
+                return true;
+            }
+            Some(last) => (last, PAGE_LOAD_DELAY),
+            None => (page, 1000),
+        };
+        self.final_read = FinalRead::Reading(next);
+        self.pending
+            .entry(next)
+            .or_insert_with(|| load(next, delay));
+        true
     }
 
     fn report(&mut self, follow_tail: bool, handler: Option<&Callback<(usize, bool)>>) {
@@ -231,6 +276,11 @@ pub struct PwtLogView {
 }
 
 impl PwtLogView {
+    fn tail_interval(ctx: &Context<Self>) -> Interval {
+        let link = ctx.link().clone();
+        Interval::new(1000, move || link.send_message(Msg::TailView))
+    }
+
     fn line_height(&self) -> u64 {
         self.line_height.unwrap_or(DEFAULT_LINE_HEIGHT)
     }
@@ -260,6 +310,11 @@ impl PwtLogView {
     }
 
     fn viewport_pages(&self) -> HashSet<u64> {
+        if self.enable_tail_view {
+            let tail = last_page(self.total.unwrap_or(0));
+            return HashSet::from([tail, tail.saturating_sub(1)]);
+        }
+
         let line = self.physical_to_logical(self.scroll_top) / self.line_height();
 
         let prev = if line > 100 {
@@ -280,17 +335,13 @@ impl PwtLogView {
     }
 
     fn request_pages(&mut self, ctx: &Context<Self>) {
-        let tail = self.total.unwrap_or(0) / PAGE_HEIGHT;
-        self.required_pages = if self.enable_tail_view {
-            HashSet::from([tail, tail.saturating_sub(1)])
-        } else {
-            self.viewport_pages()
-        };
+        self.required_pages = self.viewport_pages();
+        let tail = last_page(self.total.unwrap_or(0));
         self.requests.reconcile(&self.required_pages, |page| {
             let cached = self.pages.iter().flatten().any(|info| info.page == page);
             if !cached {
                 Some(Self::request_page(ctx, page, PAGE_LOAD_DELAY))
-            } else if self.enable_tail_view && page == tail {
+            } else if ctx.props().active && self.enable_tail_view && page == tail {
                 Some(Self::request_page(ctx, page, 1000))
             } else {
                 None
@@ -298,24 +349,27 @@ impl PwtLogView {
         });
     }
 
-    fn store_page(&mut self, info: LogPage) -> bool {
+    fn store_page(&mut self, info: LogPage, final_read: bool) {
         self.total = Some(info.total);
         let scale = (info.total as f64 * self.line_height() as f64) / MAX_PHYSICAL;
         self.scale = scale.max(1.0);
 
-        if !self.required_pages.contains(&info.page) {
-            return false;
+        if final_read {
+            self.required_pages = self.viewport_pages();
         }
         for slot in &mut self.pages {
-            if slot
-                .as_ref()
-                .is_some_and(|page| !self.required_pages.contains(&page.page))
-            {
+            if slot.as_ref().is_some_and(|page| {
+                !self.required_pages.contains(&page.page)
+                    || (final_read
+                        && page.total != info.total
+                        && page.lines.len() < PAGE_HEIGHT as usize)
+            }) {
                 *slot = None;
             }
         }
-        self.insert_page(info);
-        true
+        if self.required_pages.contains(&info.page) {
+            self.insert_page(info);
+        }
     }
 
     fn insert_page(&mut self, info: LogPage) {
@@ -353,13 +407,6 @@ impl Component for PwtLogView {
 
     fn create(ctx: &Context<Self>) -> Self {
         ctx.link().send_message(Msg::TailView);
-        let tailview_trigger = Interval::new(1000, {
-            let link = ctx.link().clone();
-            move || {
-                link.send_message(Msg::TailView);
-            }
-        });
-
         Self {
             pages: [None, None, None, None],
             requests: PageRequests::new(),
@@ -369,7 +416,7 @@ impl Component for PwtLogView {
             viewport_lines: 0,
             scroll_top: 0,
             size_observer: None,
-            tailview_trigger: Some(tailview_trigger),
+            tailview_trigger: ctx.props().active.then(|| Self::tail_interval(ctx)),
             enable_tail_view: ctx.props().active,
             // Note: we use window.get_computed_style() to get the real value in rendered()
             line_height: None,
@@ -383,6 +430,9 @@ impl Component for PwtLogView {
             Msg::Reload => {
                 self.pages = [None, None, None, None];
                 self.requests.pending.clear();
+                if self.requests.final_read != FinalRead::Idle {
+                    self.requests.final_read = FinalRead::Waiting;
+                }
                 self.required_pages.clear();
                 self.total = None;
                 self.request_pages(ctx);
@@ -408,9 +458,18 @@ impl Component for PwtLogView {
                 true
             }
             Msg::PageLoad(page, result) => {
-                self.requests.pending.remove(&page);
+                let total = result.as_ref().ok().map(|info| info.total);
+                let final_read = self.requests.finish(page, total, |page, delay| {
+                    Self::request_page(ctx, page, delay)
+                });
                 match result {
-                    Ok(info) => self.store_page(info),
+                    Ok(info) => {
+                        self.store_page(info, final_read);
+                        if final_read {
+                            self.request_pages(ctx);
+                        }
+                        true
+                    }
                     Err(err) => {
                         log::error!("Page load failed: {err}");
                         false
@@ -418,16 +477,16 @@ impl Component for PwtLogView {
                 }
             }
             Msg::TailView => {
-                if self.enable_tail_view {
+                if ctx.props().active && self.enable_tail_view {
                     self.request_pages(ctx);
-                    if !ctx.props().active {
-                        self.enable_tail_view = false;
-                        self.tailview_trigger = None;
-                    }
                 }
                 false
             }
         };
+        self.requests
+            .start_final_if_ready(self.total.unwrap_or(0), |page| {
+                Self::request_page(ctx, page, PAGE_LOAD_DELAY)
+            });
         self.requests.report(
             self.enable_tail_view,
             ctx.props().on_pending_change.as_ref(),
@@ -437,6 +496,15 @@ impl Component for PwtLogView {
 
     fn changed(&mut self, ctx: &Context<Self>, old_props: &Self::Properties) -> bool {
         let props = ctx.props();
+        if props.active != old_props.active {
+            self.tailview_trigger = props.active.then(|| Self::tail_interval(ctx));
+            self.requests.final_read = if props.active {
+                FinalRead::Idle
+            } else {
+                FinalRead::Waiting
+            };
+            ctx.link().send_message(Msg::TailView);
+        }
         if props.since != old_props.since
             || props.until != old_props.until
             || props.service != old_props.service
@@ -574,6 +642,41 @@ impl From<LogView> for VNode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn final_read_waits_for_older_reads_and_chases_a_new_page() {
+        let mut requests = PageRequests::new();
+        requests.pending.insert(1, ());
+        requests.final_read = FinalRead::Waiting;
+        requests.start_final_if_ready(999, |_| panic!("older read still pending"));
+        assert!(!requests.finish(1, Some(999), |_, _| unreachable!()));
+        requests.start_final_if_ready(999, |page| assert_eq!(page, 1));
+        assert!(requests.finish(1, Some(1000), |page, delay| {
+            assert_eq!((page, delay), (2, PAGE_LOAD_DELAY));
+        }));
+        requests.reconcile(&HashSet::from([1, 2]), |page| {
+            assert_ne!(page, 2, "duplicate read of the new tail");
+            None
+        });
+        assert!(requests.finish(2, Some(1000), |_, _| unreachable!()));
+        requests.start_final_if_ready(1000, |_| panic!("final read already completed"));
+        assert!(requests.pending.is_empty());
+    }
+
+    #[test]
+    fn scrolling_away_does_not_cancel_a_final_read_or_its_retry() {
+        let mut requests = PageRequests::new();
+        requests.final_read = FinalRead::Waiting;
+        requests.start_final_if_ready(1501, |_| ());
+        let viewport = HashSet::from([0]);
+        requests.reconcile(&viewport, |_| Some(()));
+        assert!(requests.pending.contains_key(&3));
+        assert!(requests.finish(3, None, |page, delay| assert_eq!((page, delay), (3, 1000))));
+        requests.reconcile(&viewport, |_| panic!("viewport read already pending"));
+        assert!(requests.pending.contains_key(&3));
+        assert!(requests.finish(3, Some(1501), |_, _| unreachable!()));
+        assert!(requests.pending.contains_key(&0));
+    }
 
     #[test]
     fn returning_to_cached_pages_clears_the_loading_indicator() {
