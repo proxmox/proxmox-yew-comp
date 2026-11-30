@@ -424,6 +424,11 @@ fn columns() -> Rc<Vec<DataTableHeader<NetworkEntry>>> {
         DataTableColumn::new(tr!("Name"))
             .width("minmax(80px, auto)")
             .get_property(|item: &NetworkEntry| &item.config.name)
+            // The disconnected column is hidden by default, so keep that state visible here.
+            .render(|item: &NetworkEntry| match item.config.link_down {
+                Some(true) => html! { tr!("{0} (disconnected)", item.config.name) },
+                _ => html! { &item.config.name },
+            })
             .into(),
         DataTableColumn::new(tr!("Bridge"))
             .width("minmax(80px, auto)")
