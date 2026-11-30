@@ -7,16 +7,18 @@ use std::rc::Rc;
 use yew::html::{IntoEventCallback, IntoPropValue};
 use yew::virtual_dom::{Key, VComp, VList, VNode};
 
-use pwt::css::{AlignItems, ColorScheme, Display, Flex, FlexFit, JustifyContent, Overflow};
+use pwt::css::{
+    AlignItems, ColorScheme, Display, Flex, FlexDirection, FlexFit, JustifyContent, Overflow,
+};
 use pwt::prelude::*;
-use pwt::props::{IntoOptionalRenderFn, RenderFn, SubmitCallback};
+use pwt::props::{IntoOptionalRenderFn, PwtSpace, RenderFn, SubmitCallback};
 use pwt::state::{Selection, Store};
 use pwt::widget::data_table::{DataTable, DataTableColumn, DataTableHeader, MultiSelectMode};
 use pwt::widget::form::{Checkbox, Combobox, Field, Form, FormContext, Number, ResetButton};
-use pwt::widget::menu::{Menu, MenuItem};
+use pwt::widget::menu::{Menu, MenuButton, MenuCheckbox, MenuEvent, MenuItem};
 use pwt::widget::{
-    error_message, Button, Column, ConfirmDialog, Container, Dialog, Fa, InputPanel, Mask, Panel,
-    Row,
+    error_message, get_unique_element_id, Button, Column, ConfirmDialog, Container, Dialog, Fa,
+    FieldLabel, InputPanel, Mask, Panel, Row, Trigger,
 };
 use pwt::{tr, AsyncAbortGuard};
 use pwt_macros::builder;
@@ -152,6 +154,16 @@ fn split_pve_tags(tags: &str) -> Vec<String> {
         .filter(|tag| !tag.is_empty())
         .map(String::from)
         .collect()
+}
+
+fn toggle_tag_in_list(current: &str, tag: &str) -> String {
+    let mut tags = split_pve_tags(current);
+    let before = tags.len();
+    tags.retain(|existing| !existing.eq_ignore_ascii_case(tag));
+    if tags.len() == before && !tag.is_empty() {
+        tags.push(tag.to_string());
+    }
+    tags.join("; ")
 }
 
 fn guest_status_label(status: &str) -> String {
@@ -301,8 +313,6 @@ impl CompiledFilter {
         form: &FormContext,
         required_remote: Option<&str>,
         exclude_node: Option<&str>,
-        include_tags: &str,
-        exclude_tags: &str,
     ) -> Self {
         let guard = form.read();
         let text = |k: &'static str| {
@@ -314,6 +324,8 @@ impl CompiledFilter {
             "lxc" => Some(PveGuestType::Lxc),
             _ => None,
         };
+        let include_tags = guard.get_field_text("include-tags");
+        let exclude_tags = guard.get_field_text("exclude-tags");
         Self {
             name_lower: guard.get_field_text("name").to_lowercase(),
             status: text("status"),
@@ -323,8 +335,8 @@ impl CompiledFilter {
             exclude_node: exclude_node.map(String::from),
             pool: text("pool"),
             ha_state: text("ha"),
-            include_tags: split_pve_tags(include_tags),
-            exclude_tags: split_pve_tags(exclude_tags),
+            include_tags: split_pve_tags(&include_tags),
+            exclude_tags: split_pve_tags(&exclude_tags),
         }
     }
 
@@ -369,6 +381,7 @@ struct FilterMetadata {
     statuses: Vec<String>,
     nodes: Rc<Vec<AttrValue>>,
     pools: Rc<Vec<AttrValue>>,
+    tags: Rc<Vec<AttrValue>>,
     ha_states: Rc<Vec<AttrValue>>,
 }
 
@@ -384,6 +397,7 @@ impl FilterMetadata {
             statuses: statuses.into_iter().collect(),
             nodes: collect_sorted(items.iter().map(|i| i.node.as_str())),
             pools: collect_sorted(items.iter().filter_map(|i| i.pool.as_deref())),
+            tags: collect_sorted(items.iter().flat_map(|i| i.tags.iter().map(String::as_str))),
             ha_states: collect_sorted(items.iter().filter_map(|i| i.ha_state.as_deref())),
         }
     }
@@ -636,7 +650,6 @@ impl SubmitRequirements {
 pub enum Msg {
     SelectionChanged,
     FilterChanged,
-    CommitTagFilters,
     OptionsFormChanged,
     ToggleFilters,
     SelectRemote(Option<AttrValue>),
@@ -653,8 +666,8 @@ pub struct ProxmoxBulkGuestActionWindow {
     columns: Rc<Vec<DataTableHeader<BulkGuestItem>>>,
     metadata: FilterMetadata,
     filter_form: FormContext,
-    committed_include_tags: String,
-    committed_exclude_tags: String,
+    include_tags_label_id: AttrValue,
+    exclude_tags_label_id: AttrValue,
     last_filter: CompiledFilter,
     filters_expanded: bool,
     selected_remote: Option<AttrValue>,
@@ -724,13 +737,7 @@ impl ProxmoxBulkGuestActionWindow {
         let exclude_node = (props.action == BulkGuestAction::Migrate)
             .then(|| self.target_node(props))
             .flatten();
-        CompiledFilter::from_form(
-            &self.filter_form,
-            required_remote,
-            exclude_node.as_deref(),
-            &self.committed_include_tags,
-            &self.committed_exclude_tags,
-        )
+        CompiledFilter::from_form(&self.filter_form, required_remote, exclude_node.as_deref())
     }
 
     fn apply_filters(&mut self, ctx: &Context<Self>) {
@@ -912,6 +919,91 @@ impl ProxmoxBulkGuestActionWindow {
             .into()
     }
 
+    fn add_tag_filter_field(
+        &self,
+        col: &mut InputPanel,
+        label: String,
+        label_id: &AttrValue,
+        name: &'static str,
+        placeholder: String,
+        picker_aria_label: String,
+    ) {
+        let has_value = !self.filter_form.read().get_field_text(name).is_empty();
+        // Keep the trigger slot present while empty so focus stays in the input as text changes.
+        let field = Field::new()
+            .name(name)
+            .placeholder(placeholder)
+            .with_trigger(
+                Trigger::new(if has_value { "fa fa-times" } else { "" })
+                    .tip(has_value.then(|| AttrValue::from(tr!("Clear Value"))))
+                    .on_activate(has_value.then(|| {
+                        let form = self.filter_form.clone();
+                        move |_| form.write().set_field_value(name, "".into())
+                    })),
+                true,
+            );
+
+        if self.metadata.tags.is_empty() {
+            col.add_field(label, field);
+            return;
+        }
+
+        let form = self.filter_form.clone();
+        let known_tags = Rc::clone(&self.metadata.tags);
+        let picker = MenuButton::new("")
+            .class(Flex::None)
+            .icon_class("fa fa-tags")
+            .show_arrow(true)
+            .aria_label(picker_aria_label.clone())
+            .attribute("title", picker_aria_label)
+            .menu_builder(move || {
+                let current = form.read().get_field_text(name);
+                let selected = split_pve_tags(&current);
+                Menu::new().items(known_tags.iter().map(|tag| {
+                    let checked = selected
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(tag.as_str()));
+                    let form = form.clone();
+                    let tag = tag.clone();
+                    // Leave MenuCheckbox unnamed so it does not change filter_form.dirty_count().
+                    MenuCheckbox::new(tag.clone())
+                        .checked(checked)
+                        .on_click(move |event: MenuEvent| {
+                            event.keep_open(true);
+                            let current = form.read().get_field_text(name);
+                            let next = toggle_tag_in_list(&current, tag.as_str());
+                            form.write().set_field_value(name, next.into());
+                        })
+                        .into()
+                }))
+            });
+
+        col.add_custom_child(
+            Container::new()
+                .key(name)
+                .class(FlexDirection::Column)
+                .style("overflow", "hidden")
+                .min_width(0)
+                .with_child(
+                    FieldLabel::new(label)
+                        .id(label_id.clone())
+                        .padding_bottom(PwtSpace::Em(0.3)),
+                )
+                .with_child(
+                    Row::new()
+                        .min_width(0)
+                        .gap(1)
+                        .with_child(
+                            field
+                                .label_id(label_id.clone())
+                                .class(Flex::Fill)
+                                .min_width(0),
+                        )
+                        .with_child(picker),
+                ),
+        );
+    }
+
     fn render_filters(&self, ctx: &Context<Self>) -> Html {
         let (props, link) = (ctx.props(), ctx.link());
         let dirty_count = self.filter_form.read().dirty_count();
@@ -1031,29 +1123,23 @@ impl ProxmoxBulkGuestActionWindow {
                 );
             }
         }
-        let tag_commit_keydown = link.batch_callback(|event: KeyboardEvent| {
-            if event.key() == "Enter" {
-                event.prevent_default();
-                vec![Msg::CommitTagFilters]
-            } else {
-                vec![]
-            }
-        });
-        cols[next_col()].add_field(
+        let col_idx = next_col();
+        self.add_tag_filter_field(
+            &mut cols[col_idx],
             tr!("Include Tags"),
-            Field::new()
-                .name("include-tags")
-                .placeholder(tr!("Any tag (e.g. prod; web)"))
-                .onfocusout(link.callback(|_| Msg::CommitTagFilters))
-                .onkeydown(tag_commit_keydown.clone()),
+            &self.include_tags_label_id,
+            "include-tags",
+            tr!("Any tag (e.g. prod; web)"),
+            tr!("Select Include Tags"),
         );
-        cols[next_col()].add_field(
+        let col_idx = next_col();
+        self.add_tag_filter_field(
+            &mut cols[col_idx],
             tr!("Exclude Tags"),
-            Field::new()
-                .name("exclude-tags")
-                .placeholder(tr!("No matching tag"))
-                .onfocusout(link.callback(|_| Msg::CommitTagFilters))
-                .onkeydown(tag_commit_keydown),
+            &self.exclude_tags_label_id,
+            "exclude-tags",
+            tr!("No matching tag"),
+            tr!("Select Exclude Tags"),
         );
 
         let grid = Container::new()
@@ -1070,9 +1156,8 @@ impl ProxmoxBulkGuestActionWindow {
         Form::new()
             .class(Flex::None)
             .form_context(self.filter_form.clone())
-            .onsubmit(link.callback(|event: SubmitEvent| {
+            .onsubmit(Callback::from(|event: SubmitEvent| {
                 event.prevent_default();
-                Msg::CommitTagFilters
             }))
             .with_child(
                 Panel::new()
@@ -1169,8 +1254,8 @@ impl Component for ProxmoxBulkGuestActionWindow {
             columns: build_guest_columns(props),
             metadata,
             filter_form,
-            committed_include_tags: String::new(),
-            committed_exclude_tags: String::new(),
+            include_tags_label_id: AttrValue::from(get_unique_element_id()),
+            exclude_tags_label_id: AttrValue::from(get_unique_element_id()),
             last_filter: CompiledFilter::default(),
             filters_expanded: true,
             selected_remote: None,
@@ -1202,39 +1287,11 @@ impl Component for ProxmoxBulkGuestActionWindow {
         match msg {
             Msg::SelectionChanged => self.pending_confirm = None,
             Msg::FilterChanged => {
-                let (inc_empty, exc_empty) = {
-                    let guard = self.filter_form.read();
-                    (
-                        guard.get_field_text("include-tags").is_empty(),
-                        guard.get_field_text("exclude-tags").is_empty(),
-                    )
-                };
-                if inc_empty {
-                    self.committed_include_tags.clear();
-                }
-                if exc_empty {
-                    self.committed_exclude_tags.clear();
-                }
                 let compiled = self.compiled_filter(props);
                 if compiled != self.last_filter {
                     self.pending_confirm = None;
                     self.last_filter = compiled.clone();
                     update_store_and_prune_selection(&self.store, &self.selection, None, compiled);
-                }
-            }
-            Msg::CommitTagFilters => {
-                let (inc, exc) = {
-                    let guard = self.filter_form.read();
-                    (
-                        guard.get_field_text("include-tags"),
-                        guard.get_field_text("exclude-tags"),
-                    )
-                };
-                if inc != self.committed_include_tags || exc != self.committed_exclude_tags {
-                    self.committed_include_tags = inc;
-                    self.committed_exclude_tags = exc;
-                    self.pending_confirm = None;
-                    self.apply_filters(ctx);
                 }
             }
             Msg::OptionsFormChanged => {
@@ -1869,7 +1926,7 @@ mod tests {
     }
 
     #[test]
-    fn uncommitted_tag_typing_does_not_prune_selection() {
+    fn live_tag_filtering_prunes_and_clears_selection() {
         let store = Store::with_extract_key(|item: &BulkGuestItem| item.key.clone());
         let g100 = BulkGuestItem {
             tags: vec!["web".into()],
@@ -1897,7 +1954,7 @@ mod tests {
         };
         let _h_inc = form.register_field(
             "include-tags",
-            serde_json::json!("w"),
+            serde_json::json!("WEB"),
             serde_json::Value::Null,
             false,
             None,
@@ -1906,7 +1963,7 @@ mod tests {
         );
         let _h_exc = form.register_field(
             "exclude-tags",
-            serde_json::json!("d"),
+            serde_json::json!(""),
             serde_json::Value::Null,
             false,
             None,
@@ -1914,23 +1971,7 @@ mod tests {
             false,
         );
 
-        let mut committed_inc = String::new();
-        let mut committed_exc = String::new();
-        let mut last_filter = CompiledFilter::default();
-
-        // While typing partial tags before commit, CompiledFilter stays unchanged so selection is kept.
-        let compiled = CompiledFilter::from_form(&form, None, None, &committed_inc, &committed_exc);
-        assert_eq!(compiled, last_filter);
-        assert_eq!(selected_vmids(&store, &selection), vec![100, 101]);
-
-        // Committing "WEB" applies exact case-insensitive PVE tag matching (not prefix "webapp").
-        form.write()
-            .set_field_value("include-tags", serde_json::json!("WEB"));
-        form.write()
-            .set_field_value("exclude-tags", serde_json::json!(""));
-        committed_inc = form.read().get_field_text("include-tags");
-        committed_exc = form.read().get_field_text("exclude-tags");
-        last_filter = CompiledFilter::from_form(&form, None, None, &committed_inc, &committed_exc);
+        let last_filter = CompiledFilter::from_form(&form, None, None);
         update_store_and_prune_selection(&store, &selection, None, last_filter.clone());
         assert_eq!(
             store
@@ -1941,17 +1982,37 @@ mod tests {
         );
         assert_eq!(selected_vmids(&store, &selection), vec![100]);
 
-        // Clearing include-tags clears committed tags and widens without re-selecting 101.
+        // Clearing include-tags widens immediately without re-selecting previously pruned 101.
         form.write()
             .set_field_value("include-tags", serde_json::json!(""));
-        if form.read().get_field_text("include-tags").is_empty() {
-            committed_inc.clear();
-        }
-        let widened = CompiledFilter::from_form(&form, None, None, &committed_inc, &committed_exc);
+        let widened = CompiledFilter::from_form(&form, None, None);
         assert_ne!(widened, last_filter);
         update_store_and_prune_selection(&store, &selection, None, widened);
         assert_eq!(store.filtered_data_len(), 3);
         assert_eq!(selected_vmids(&store, &selection), vec![100]);
+    }
+
+    #[test]
+    fn toggle_tag_in_list_and_metadata_collection() {
+        assert_eq!(toggle_tag_in_list("", "prod"), "prod");
+        assert_eq!(toggle_tag_in_list("prod", "web"), "prod; web");
+        assert_eq!(toggle_tag_in_list("prod; web", "prod"), "web");
+        assert_eq!(toggle_tag_in_list("prod; web", "WEB"), "prod");
+        assert_eq!(toggle_tag_in_list("prod", "PROD"), "");
+        assert_eq!(toggle_tag_in_list("prod, web db", "web"), "prod; db");
+        assert_eq!(toggle_tag_in_list("prod", ""), "prod");
+
+        let g1 = BulkGuestItem {
+            tags: vec!["web".into(), "prod".into()],
+            ..guest(100, "vm-100", "n1", "running")
+        };
+        let g2 = BulkGuestItem {
+            tags: vec!["db".into(), "prod".into(), "".into()],
+            ..guest(101, "vm-101", "n1", "running")
+        };
+        let metadata = FilterMetadata::from_items(&[g1, g2]);
+        let collected: Vec<&str> = metadata.tags.iter().map(AttrValue::as_str).collect();
+        assert_eq!(collected, vec!["db", "prod", "web"]);
     }
 
     #[test]
