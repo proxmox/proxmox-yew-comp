@@ -148,12 +148,6 @@ impl PveQemuHardwarePanel {
             _ => EntryType::Other,
         };
 
-        let disable_disk_actions = match entry_type {
-            EntryType::Other => true,
-            EntryType::Disk => false,
-            EntryType::Unused => false,
-        };
-
         let on_done = {
             let link = ctx.link().clone();
             move |_| link.send_show_dialog(None)
@@ -213,10 +207,14 @@ impl PveQemuHardwarePanel {
                     }
                 }
             }))
-            .with_child(
-                self.disk_actions_menu(ctx, selected_key.clone(), entry_type)
-                    .disabled(!can_manage_disks || selected_readonly || disable_disk_actions),
-            )
+            .with_child({
+                let menu = self.disk_actions_menu(ctx, selected_key, entry_type);
+                if can_manage_disks {
+                    menu
+                } else {
+                    menu.disabled(true)
+                }
+            })
             .with_child(
                 Button::new(tr!("Revert"))
                     .disabled(disable_revert)
@@ -293,6 +291,7 @@ impl PveQemuHardwarePanel {
         }
 
         MenuButton::new(tr!("Disk Action"))
+            .disabled(!(enable_move || enable_reassign || enable_resize))
             .show_arrow(true)
             .menu(menu)
     }
