@@ -2,19 +2,70 @@ const assert = require('node:assert/strict');
 
 module.exports = async function aclTests(test) {
     await test('acl-view', 'acl-view', 1100, async (page) => {
-        await page.route('**/access/acl?*', (route) =>
-            route.fulfill({ json: { success: true, data: [] } }),
-        );
+        const queries = [];
+        let release;
+        let releaseTwo;
+        const holdTwo = new Promise((resolve) => {
+            releaseTwo = resolve;
+        });
+        await page.route('**/access/acl?*', async (route) => {
+            const params = new URL(route.request().url()).searchParams;
+            const path = params.get('path');
+            queries.push([path, params.get('exact')]);
+            if (path === '/single')
+                await new Promise((resolve) => {
+                    release = resolve;
+                });
+            if (path === '/two') await holdTwo;
+            const row = {
+                path,
+                ugid: 'user@pam',
+                ugid_type: 'user',
+                roleid: 'Reader',
+                propagate: true,
+            };
+            await route.fulfill({ json: { success: true, data: [row] } });
+        });
         const button = (name) => page.getByRole('button', { name, exact: true });
+        const pending = page.waitForRequest('**/access/acl?path=*');
         await button('Single').click();
+        const single = await pending;
         await button('Remove ACL Entry').waitFor();
-        await button('Read only').click();
+        const one = page.waitForResponse('**/access/acl?path=%2Fone&exact=1');
+        await button('Several').click();
+        await one;
+        assert.equal(await page.getByText('/one', { exact: true }).count(), 0);
+        releaseTwo();
+        const paths = page.locator('td').filter({ hasText: /^\/(one|two)$/ });
+        await paths.first().waitFor();
+        assert.deepEqual(await paths.allTextContents(), ['/two', '/one']);
+        release();
+        await single.response();
+        assert.equal(await page.getByText('/single', { exact: true }).count(), 0);
         assert.equal(await button('Remove ACL Entry').count(), 0);
         const add = page.getByText('Add', { exact: true });
         assert.equal(await add.count(), 0);
         await button('Add only').click();
         await add.waitFor();
         assert.equal(await button('Remove ACL Entry').count(), 0);
+        assert.deepEqual(queries.slice(0, 1), [['/single', null]]);
+        assert.deepEqual(queries.slice(1).sort(), [
+            ['/one', '1'],
+            ['/two', '1'],
+        ]);
+
+        // Change just the interval; observe both a poll and its cancellation.
+        const poll = () => page.waitForResponse('**/access/acl?path=%2Fone&exact=1');
+        const started = poll();
+        await button('Poll').click();
+        await started;
+        await poll();
+        await button('Several').click();
+        const stopped = queries.length;
+        await page.waitForTimeout(300);
+        assert.equal(queries.length, stopped);
+        await button('Empty').click();
+        assert.equal(await page.getByText('/one', { exact: true }).count(), 0);
     });
     await test('acl-picker', 'acl-picker', 1100, async (page) => {
         const field = page.locator('form input').first();

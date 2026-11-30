@@ -476,7 +476,7 @@ impl<L: LoadableComponent + 'static> Component for LoadableComponentMaster<L> {
             Msg::RepeatedLoad(timespan) => {
                 self.state.repeat_timespan = timespan;
                 self.state.reload_timeout = None;
-                if self.state.loading == 0 {
+                if timespan != 0 && self.state.loading == 0 {
                     <Self as yew::Component>::update(self, ctx, Msg::Load);
                 }
                 false
@@ -487,6 +487,7 @@ impl<L: LoadableComponent + 'static> Component for LoadableComponentMaster<L> {
                     Ok(()) => {
                         self.state.last_load_error = None;
                     }
+                    Err(err) if err.is::<futures::future::Aborted>() => (),
                     Err(err) => {
                         let this_is_the_first_error = self.state.last_load_error.is_none();
                         self.state.last_load_error = Some(err.to_string());

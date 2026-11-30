@@ -1,9 +1,12 @@
 use std::borrow::BorrowMut;
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
 
 use anyhow::Error;
+use futures::future::{abortable, try_join_all, AbortHandle};
 use indexmap::IndexMap;
 use serde_json::json;
 
@@ -37,6 +40,13 @@ pub struct AclView {
     #[prop_or_default]
     acl_path: Option<AttrValue>,
 
+    /// Show entries on these exact paths in the supplied order, without their subtrees. Overrides
+    /// `acl_path` when set; an empty list shows no entries and makes no request. Changing the
+    /// scope or endpoint clears the selection and closes any open add dialog.
+    #[builder(IntoPropValue, into_prop_value)]
+    #[prop_or_default]
+    exact_paths: Option<Rc<Vec<AttrValue>>>,
+
     /// Offer removal of the selected entry. Disable for a read-only list; the add menu can be
     /// configured independently.
     #[builder(IntoPropValue, into_prop_value)]
@@ -67,20 +77,34 @@ impl AclView {
         yew::props!(Self {})
     }
 
-    fn list_url(&self) -> String {
+    fn list_urls(&self) -> Vec<String> {
         let url = &self.acl_api_endpoint;
-        let Some(path) = &self.acl_path else {
-            return url.clone();
-        };
-        let (base, query) = url.split_once('?').unwrap_or((url, ""));
-        let mut params = url::form_urlencoded::Serializer::new(String::new());
-        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
-            if key != "path" {
-                params.append_pair(&key, &value);
+        let scoped = |path: &str, exact| {
+            let (base, query) = url.split_once('?').unwrap_or((url, ""));
+            let mut params = url::form_urlencoded::Serializer::new(String::new());
+            for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+                if key != "path" && !(exact && key == "exact") {
+                    params.append_pair(&key, &value);
+                }
             }
+            params.append_pair("path", path);
+            if exact {
+                params.append_pair("exact", "1");
+            }
+            format!("{base}?{}", params.finish())
+        };
+        if let Some(paths) = &self.exact_paths {
+            let mut seen = HashSet::new();
+            paths
+                .iter()
+                .filter(|p| seen.insert(p.as_str()))
+                .map(|p| scoped(p, true))
+                .collect()
+        } else if let Some(path) = &self.acl_path {
+            vec![scoped(path, false)]
+        } else {
+            vec![url.clone()]
         }
-        params.append_pair("path", path);
-        format!("{base}?{}", params.finish())
     }
 
     pub fn with_acl_edit_menu_entry(
@@ -130,12 +154,14 @@ struct ProxmoxAclView {
     state: LoadableComponentState<ViewState>,
     selection: Selection,
     store: Store<AclListItem>,
+    pending: RefCell<Option<AbortHandle>>,
 }
 
 pwt::impl_deref_mut_property!(ProxmoxAclView, state, LoadableComponentState<ViewState>);
 
 impl ProxmoxAclView {
-    fn colmuns() -> Rc<Vec<DataTableHeader<AclListItem>>> {
+    fn columns(exact: bool) -> Rc<Vec<DataTableHeader<AclListItem>>> {
+        let sort_order = (!exact).then_some(true);
         Rc::new(vec![
             DataTableColumn::new(tr!("Path"))
                 .flex(1)
@@ -143,7 +169,7 @@ impl ProxmoxAclView {
                 .sorter(|a: &AclListItem, b: &AclListItem| {
                     a.path.to_lowercase().cmp(&b.path.to_lowercase())
                 })
-                .sort_order(true)
+                .sort_order(sort_order)
                 .into(),
             DataTableColumn::new(tr!("User/Group/API Token"))
                 .flex(1)
@@ -151,7 +177,7 @@ impl ProxmoxAclView {
                 .sorter(|a: &AclListItem, b: &AclListItem| {
                     a.ugid.to_lowercase().cmp(&b.ugid.to_lowercase())
                 })
-                .sort_order(true)
+                .sort_order(sort_order)
                 .into(),
             DataTableColumn::new(tr!("Role"))
                 .flex(1)
@@ -206,7 +232,29 @@ impl LoadableComponent for ProxmoxAclView {
             state: LoadableComponentState::new(),
             selection,
             store,
+            pending: RefCell::default(),
         }
+    }
+
+    fn changed(&mut self, ctx: &LoadableComponentContext<Self>, old: &Self::Properties) -> bool {
+        let props = ctx.props();
+        if props.acl_path != old.acl_path
+            || props.exact_paths != old.exact_paths
+            || props.acl_api_endpoint != old.acl_api_endpoint
+        {
+            if let Some(load) = self.pending.take() {
+                load.abort();
+            }
+            self.selection.clear();
+            self.store.clear();
+            ctx.link().change_view(None);
+            ctx.link().send_reload();
+        }
+        if props.auto_reload_interval != old.auto_reload_interval {
+            ctx.link()
+                .repeated_load(props.auto_reload_interval.unwrap_or(0));
+        }
+        true
     }
 
     fn load(
@@ -214,13 +262,19 @@ impl LoadableComponent for ProxmoxAclView {
         ctx: &LoadableComponentContext<Self>,
     ) -> Pin<Box<dyn Future<Output = Result<(), Error>>>> {
         let store = self.store.clone();
-        let path = ctx.props().list_url();
-
-        Box::pin(async move {
-            let data = crate::http_get(&path, None).await?;
-            store.write().set_data(data);
+        let urls = ctx.props().list_urls();
+        let (load, handle) = abortable(async move {
+            let requests = urls
+                .into_iter()
+                .map(|url| crate::http_get::<Vec<AclListItem>>(url, None));
+            let entries = try_join_all(requests).await?;
+            store.set_data(entries.into_iter().flatten().collect());
             Ok(())
-        })
+        });
+        if let Some(previous) = self.pending.replace(Some(handle)) {
+            previous.abort();
+        }
+        Box::pin(async move { load.await? })
     }
 
     fn toolbar(&self, ctx: &LoadableComponentContext<Self>) -> Option<Html> {
@@ -307,8 +361,11 @@ impl LoadableComponent for ProxmoxAclView {
         }
     }
 
-    fn main_view(&self, _ctx: &LoadableComponentContext<Self>) -> Html {
-        DataTable::new(Self::colmuns(), self.store.clone())
+    fn main_view(&self, ctx: &LoadableComponentContext<Self>) -> Html {
+        let exact = ctx.props().exact_paths.is_some();
+        DataTable::new(Self::columns(exact), self.store.clone())
+            // PWT retains header sort state across changes to columns with the same names.
+            .key(if exact { "exact" } else { "subtree" })
             .class(css::FlexFit)
             .selection(self.selection.clone())
             .into()
@@ -335,12 +392,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn list_url() {
+    fn list_urls() {
         let view = AclView::new();
-        assert_eq!(view.list_url(), "/access/acl");
+        assert_eq!(view.list_urls(), ["/access/acl"]);
         let view = view.acl_path("/one");
-        assert_eq!(view.list_url(), "/access/acl?path=%2Fone");
+        assert_eq!(view.list_urls(), ["/access/acl?path=%2Fone"]);
         let view = view.acl_api_endpoint("/acl?other=yes&exact=0");
-        assert_eq!(view.list_url(), "/acl?other=yes&exact=0&path=%2Fone");
+        assert_eq!(view.list_urls(), ["/acl?other=yes&exact=0&path=%2Fone"]);
+        let view = view.exact_paths(Rc::new(vec!["/a b".into(), "/a&b".into(), "/a b".into()]));
+        assert_eq!(
+            view.list_urls(),
+            [
+                "/acl?other=yes&path=%2Fa+b&exact=1",
+                "/acl?other=yes&path=%2Fa%26b&exact=1"
+            ]
+        );
+        assert!(view.exact_paths(Rc::new(Vec::new())).list_urls().is_empty());
     }
 }

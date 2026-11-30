@@ -92,26 +92,33 @@ pub fn PickerTest() -> Html {
 #[function_component]
 pub fn ViewTest() -> Html {
     let mode = use_state(|| "Empty");
-    let buttons = ["Single", "Read only", "Add only"].into_iter().map(|name| {
-        let mode = mode.clone();
-        html! { <button onclick={move |_| mode.set(name)}>{name}</button> }
-    });
+    let buttons = ["Empty", "Single", "Several", "Poll", "Add only"]
+        .into_iter()
+        .map(|name| {
+            let mode = mode.clone();
+            html! { <button onclick={move |_| mode.set(name)}>{name}</button> }
+        });
     let mut list = AclView::new()
         .acl_path("/single")
-        .auto_reload_interval(None)
+        .auto_reload_interval((*mode == "Poll").then_some(100))
         .allow_remove(*mode == "Single");
+    match *mode {
+        "Empty" => list.set_exact_paths(Rc::new(Vec::new())),
+        "Single" => (),
+        _ => list.set_exact_paths(Rc::new(vec!["/two".into(), "/one".into()])),
+    }
     if *mode == "Add only" {
         list.add_acl_edit_menu_entry(
             "User",
             "fa fa-user",
-            AclEdit::new("Path", AclPathSelector::new()),
+            AclEdit::new("Path", AclPathSelector::new().default_path("/two")),
         );
     }
     Dialog::new("ACL entries")
         .width(650)
         .height(450)
         .with_child(html! { <>{for buttons}</> })
-        .with_optional_child((*mode != "Empty").then_some(list))
+        .with_child(list)
         .into()
 }
 
