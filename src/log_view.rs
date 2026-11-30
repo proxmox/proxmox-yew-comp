@@ -1,9 +1,10 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use anyhow::Error;
-use gloo_timers::callback::{Interval, Timeout};
+use gloo_timers::callback::Interval;
 use serde::Deserialize;
 use serde_json::json;
 use yew::html::{IntoEventCallback, IntoPropValue};
@@ -16,7 +17,7 @@ use pwt::props::{
     WidgetBuilder, WidgetStyleBuilder,
 };
 use pwt::widget::Container;
-use pwt::AsyncPool;
+use pwt::AsyncAbortGuard;
 use pwt_macros::builder;
 
 // Note: virtual scrolling fails when log is large:
@@ -166,14 +167,49 @@ impl LogView {
 pub enum Msg {
     ScrollTo(i32, i32, bool),
     ViewportResize(f64, f64),
-    PageLoad(LogPage),
+    PageLoad(u64, Result<LogPage, Error>),
     TailView,
     Reload,
 }
 
+struct PageRequests<T> {
+    pending: HashMap<u64, T>,
+    reported: (usize, bool),
+}
+
+impl<T> PageRequests<T> {
+    fn new() -> Self {
+        Self {
+            pending: HashMap::new(),
+            reported: (0, false),
+        }
+    }
+
+    fn reconcile(&mut self, required: &HashSet<u64>, mut load: impl FnMut(u64) -> Option<T>) {
+        self.pending.retain(|page, _| required.contains(page));
+        for &page in required {
+            if let Entry::Vacant(entry) = self.pending.entry(page) {
+                if let Some(request) = load(page) {
+                    entry.insert(request);
+                }
+            }
+        }
+    }
+
+    fn report(&mut self, follow_tail: bool, handler: Option<&Callback<(usize, bool)>>) {
+        let status = (self.pending.len(), follow_tail);
+        if self.reported != status {
+            self.reported = status;
+            if let Some(handler) = handler {
+                handler.emit(status);
+            }
+        }
+    }
+}
+
 pub struct PwtLogView {
     pages: [Option<LogPage>; 4],
-    pending_pages: HashMap<u64, Timeout>,
+    requests: PageRequests<AsyncAbortGuard>,
     required_pages: HashSet<u64>,
     total: Option<u64>,
     viewport_ref: NodeRef,
@@ -192,8 +228,6 @@ pub struct PwtLogView {
     enable_tail_view: bool,
 
     line_height: Option<u64>,
-
-    async_pool: AsyncPool,
 }
 
 impl PwtLogView {
@@ -216,62 +250,16 @@ impl PwtLogView {
         })
     }
 
-    fn emit_pending_change(&self, ctx: &Context<Self>) {
-        let props = ctx.props();
-        if let Some(handler) = props.on_pending_change.clone() {
-            handler.emit((self.pending_pages.keys().count(), self.enable_tail_view));
-        }
+    fn request_page(ctx: &Context<Self>, page: u64, delay: u32) -> AsyncAbortGuard {
+        let props = ctx.props().clone();
+        let link = ctx.link().clone();
+        AsyncAbortGuard::spawn(async move {
+            yew::platform::time::sleep(Duration::from_millis(delay.into())).await;
+            link.send_message(Msg::PageLoad(page, load_log_page(&props, page).await));
+        })
     }
 
-    fn request_page(&mut self, ctx: &Context<Self>, page_num: u64, delay: u32) {
-        if let Entry::Vacant(e) = self.pending_pages.entry(page_num) {
-            let props = ctx.props().clone();
-            let link = ctx.link().clone();
-            let async_pool = self.async_pool.clone();
-            //log::info!("REQUEST {}", page_num);
-            let timeout = Timeout::new(delay, move || {
-                async_pool.spawn(async move {
-                    match load_log_page(&props, page_num).await {
-                        Ok(page) => link.send_message(Msg::PageLoad(page)),
-                        Err(err) => {
-                            log::error!("Page load failed: {}", err);
-                        }
-                    }
-                });
-            });
-            e.insert(timeout);
-            self.emit_pending_change(ctx);
-        }
-    }
-
-    fn request_pages(&mut self, ctx: &Context<Self>) {
-        let last_page = match self.total {
-            Some(total) => total / PAGE_HEIGHT,
-            None => 0,
-        };
-
-        if self.enable_tail_view {
-            self.pending_pages.retain(|page, _| *page == last_page);
-            self.emit_pending_change(ctx);
-            self.required_pages.clear();
-            self.required_pages.insert(last_page);
-            // in case we're just on a page boundary, we need the previous page too
-            if last_page > 0 {
-                self.required_pages.insert(last_page - 1);
-                if self.page_index(last_page - 1).is_none() {
-                    self.request_page(ctx, last_page - 1, PAGE_LOAD_DELAY);
-                }
-            }
-            let delay = if self.page_index(last_page).is_some() {
-                1000
-            } else {
-                PAGE_LOAD_DELAY
-            };
-
-            self.request_page(ctx, last_page, delay);
-            return;
-        }
-
+    fn viewport_pages(&self) -> HashSet<u64> {
         let line = self.physical_to_logical(self.scroll_top) / self.line_height();
 
         let prev = if line > 100 {
@@ -288,17 +276,46 @@ impl PwtLogView {
         };
         //log::info!("REQUEST PAGES {} {} {} {} {}", line, prev, start, end, next);
 
-        let mut required_pages: HashSet<u64> = HashSet::new();
+        HashSet::from([start, end, prev, next])
+    }
 
-        for page_num in [start, end, prev, next] {
-            required_pages.insert(page_num);
-            if self.page_index(page_num).is_none() {
-                self.request_page(ctx, page_num, PAGE_LOAD_DELAY);
+    fn request_pages(&mut self, ctx: &Context<Self>) {
+        let tail = self.total.unwrap_or(0) / PAGE_HEIGHT;
+        self.required_pages = if self.enable_tail_view {
+            HashSet::from([tail, tail.saturating_sub(1)])
+        } else {
+            self.viewport_pages()
+        };
+        self.requests.reconcile(&self.required_pages, |page| {
+            let cached = self.pages.iter().flatten().any(|info| info.page == page);
+            if !cached {
+                Some(Self::request_page(ctx, page, PAGE_LOAD_DELAY))
+            } else if self.enable_tail_view && page == tail {
+                Some(Self::request_page(ctx, page, 1000))
+            } else {
+                None
+            }
+        });
+    }
+
+    fn store_page(&mut self, info: LogPage) -> bool {
+        self.total = Some(info.total);
+        let scale = (info.total as f64 * self.line_height() as f64) / MAX_PHYSICAL;
+        self.scale = scale.max(1.0);
+
+        if !self.required_pages.contains(&info.page) {
+            return false;
+        }
+        for slot in &mut self.pages {
+            if slot
+                .as_ref()
+                .is_some_and(|page| !self.required_pages.contains(&page.page))
+            {
+                *slot = None;
             }
         }
-
-        self.pending_pages.retain(|p, _| required_pages.contains(p));
-        self.required_pages = required_pages;
+        self.insert_page(info);
+        true
     }
 
     fn insert_page(&mut self, info: LogPage) {
@@ -345,7 +362,7 @@ impl Component for PwtLogView {
 
         Self {
             pages: [None, None, None, None],
-            pending_pages: HashMap::new(),
+            requests: PageRequests::new(),
             viewport_ref: NodeRef::default(),
             page_ref: NodeRef::default(),
             total: None,
@@ -358,16 +375,14 @@ impl Component for PwtLogView {
             line_height: None,
             scale: 1.0,
             required_pages: HashSet::new(),
-            async_pool: AsyncPool::new(),
         }
     }
 
     fn update(&mut self, ctx: &Context<Self>, msg: Self::Message) -> bool {
-        match msg {
+        let redraw = match msg {
             Msg::Reload => {
                 self.pages = [None, None, None, None];
-                self.pending_pages.clear();
-                self.emit_pending_change(ctx);
+                self.requests.pending.clear();
                 self.required_pages.clear();
                 self.total = None;
                 self.request_pages(ctx);
@@ -375,7 +390,6 @@ impl Component for PwtLogView {
             }
             Msg::ScrollTo(_x, y, at_end) => {
                 self.scroll_top = y;
-                self.request_pages(ctx);
 
                 if self.enable_tail_view {
                     if !at_end {
@@ -384,7 +398,7 @@ impl Component for PwtLogView {
                 } else if at_end && ctx.props().active {
                     self.enable_tail_view = true;
                 }
-
+                self.request_pages(ctx);
                 true
             }
             Msg::ViewportResize(_width, height) => {
@@ -393,50 +407,32 @@ impl Component for PwtLogView {
                 self.request_pages(ctx);
                 true
             }
-            Msg::PageLoad(info) => {
-                let total = info.total;
-                self.total = Some(total);
-                let scale = (total as f64 * self.line_height() as f64) / MAX_PHYSICAL;
-                self.scale = scale.max(1.0);
-                //log::info!("SCALE1 {}", self.scale);
-
-                self.pending_pages.remove(&info.page);
-                self.emit_pending_change(ctx);
-
-                if !self.required_pages.contains(&info.page) {
-                    //log::info!("SKIP PageLoad {}", info.page);
-                    return false;
-                }
-
-                // remove stale pages
-                for i in 0..self.pages.len() {
-                    if let Some(page) = &self.pages[i] {
-                        if !self.required_pages.contains(&page.page) {
-                            //log::info!("remove stale page {}", page.page);
-                            self.pages[i] = None;
-                        }
+            Msg::PageLoad(page, result) => {
+                self.requests.pending.remove(&page);
+                match result {
+                    Ok(info) => self.store_page(info),
+                    Err(err) => {
+                        log::error!("Page load failed: {err}");
+                        false
                     }
                 }
-
-                self.insert_page(info);
-
-                true
             }
             Msg::TailView => {
-                if !self.enable_tail_view {
-                    return false;
-                }
-                self.request_pages(ctx);
-                if !ctx.props().active {
-                    //log::info!("STOP TAIL VIEW");
-                    self.enable_tail_view = false;
-                    if let Some(trigger) = self.tailview_trigger.take() {
-                        trigger.cancel();
+                if self.enable_tail_view {
+                    self.request_pages(ctx);
+                    if !ctx.props().active {
+                        self.enable_tail_view = false;
+                        self.tailview_trigger = None;
                     }
                 }
                 false
             }
-        }
+        };
+        self.requests.report(
+            self.enable_tail_view,
+            ctx.props().on_pending_change.as_ref(),
+        );
+        redraw
     }
 
     fn changed(&mut self, ctx: &Context<Self>, old_props: &Self::Properties) -> bool {
@@ -572,5 +568,25 @@ impl From<LogView> for VNode {
         let key = val.key.clone();
         let comp = VComp::new::<PwtLogView>(Rc::new(val), key);
         VNode::from(comp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn returning_to_cached_pages_clears_the_loading_indicator() {
+        let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let handler = Callback::from({
+            let events = Rc::clone(&events);
+            move |status| events.borrow_mut().push(status)
+        });
+        let mut requests = PageRequests::new();
+        for page in [1, 0, 0] {
+            requests.reconcile(&HashSet::from([page]), |page| (page != 0).then_some(()));
+            requests.report(false, Some(&handler));
+        }
+        assert_eq!(*events.borrow(), [(1, false), (0, false)]);
     }
 }
