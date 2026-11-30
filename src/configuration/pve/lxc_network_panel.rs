@@ -392,7 +392,6 @@ fn render_list_tile(item: &NetworkEntry) -> ListTile {
         add_text_line(text);
     }
 
-    log::info!("DOWN {:?}", item.config.link_down);
     let down = item.config.link_down.unwrap_or(false);
     let firewall = item.config.firewall.unwrap_or(false);
     let icon_class = if down {
