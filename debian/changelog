@@ -1,3 +1,23 @@
+rust-proxmox-yew-comp (0.8.34) trixie; urgency=medium
+
+  * syslog: clear the loading indicator when scrolling back to cached lines
+    cancels the last pending request in the timespan view.
+
+  * task viewer: read the end of the task log once the task stopped, so
+    its last lines and the error show without reloading the log, also
+    when the log was scrolled up or an earlier read failed.
+
+  * guest config:
+    - pass the known node when reading remote guest configuration, so table
+      refreshes and edit dialogs need not wait for the remote's guest list.
+    - hide the disk action menu when disks cannot be managed, for example
+      with an edit allowlist, instead of showing it permanently disabled.
+
+  * rrd graph: keep the date labels below the time axis from overlapping
+    when ticks are close together, for example in narrower panels.
+
+ -- Proxmox Support Team <support@proxmox.com>  Mon, 30 Nov 2026 21:52:22 +0100
+
 rust-proxmox-yew-comp (0.8.33) trixie; urgency=medium
 
   * lxc network: mark a disconnected network device in the name column, as
