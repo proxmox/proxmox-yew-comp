@@ -77,9 +77,20 @@ impl RrdGrid {
             let half = text.chars().count() as f64 * LABEL_CHAR_WIDTH / 2.0;
             x - half >= 0.0 && x + half <= self.width
         };
+        let overlaps = |(x1, a): (f64, &str), (x2, b): (f64, &str)| {
+            let half_widths = (a.chars().count() + b.chars().count()) as f64 * LABEL_CHAR_WIDTH;
+            (x2 - x1).abs() < half_widths / 2.0
+        };
+        // (x, date, whether the date starts at this tick rather than before the graph)
+        let mut dates: Vec<(f64, String, bool)> = Vec::new();
         let mut last_date = String::new();
+        let mut previous_tick_date: Option<String> = None;
         for (x, t) in self.x_points.iter() {
             let (time, date) = format_time(*t);
+            let day_starts_here = previous_tick_date
+                .as_ref()
+                .is_some_and(|prev| *prev != date);
+            previous_tick_date = Some(date.clone());
 
             if fits(*x, &time) {
                 time_labels.push(
@@ -93,17 +104,30 @@ impl RrdGrid {
             }
 
             if date != last_date && fits(*x, &date) {
-                time_labels.push(
-                    Text::new(date.clone())
-                        .class("pwt-rrd-label-text")
-                        .position(*x as f32, self.y0 as f32)
-                        .dy(SvgLength::Px(10.0 + 16.0))
-                        .attribute("text-anchor", "middle")
-                        .into(),
-                );
-
+                match dates.last() {
+                    Some((prev_x, prev, prev_starts)) if overlaps((*prev_x, prev), (*x, &date)) => {
+                        // The date at the first tick does not mark a day change, give way to one.
+                        if !prev_starts && day_starts_here {
+                            dates.pop();
+                        } else {
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+                dates.push((*x, date.clone(), day_starts_here));
                 last_date = date;
             }
+        }
+        for (x, date, _) in dates {
+            time_labels.push(
+                Text::new(date)
+                    .class("pwt-rrd-label-text")
+                    .position(x as f32, self.y0 as f32)
+                    .dy(SvgLength::Px(10.0 + 16.0))
+                    .attribute("text-anchor", "middle")
+                    .into(),
+            );
         }
 
         (value_labels, time_labels)
@@ -197,8 +221,9 @@ mod tests {
                 assert_eq!(attribute(label, "text-anchor"), "middle");
                 assert!(tick_xs.iter().any(|x| x == attribute(label, "x")));
             }
-            // the ticks between the edges always get their time and date labels
-            assert!(labels.len() >= (grid.x_points.len() - 2) * 2);
+            // the ticks between the edges always get their time labels
+            let times = labels.len() - date_labels(&labels).len();
+            assert!(times >= grid.x_points.len() - 2);
         }
     }
 
@@ -218,6 +243,63 @@ mod tests {
         let last = SvgLength::from(last_x).to_string();
         assert!(labels.iter().all(|label| attribute(label, "x") != last));
         assert_eq!(labels.len(), (grid.x_points.len() - 1) * 2);
+    }
+
+    fn date_labels(labels: &[Html]) -> Vec<&str> {
+        labels
+            .iter()
+            .filter(|label| attribute(label, "dy") != SvgLength::Px(10.0).to_string())
+            .map(|label| attribute(label, "x"))
+            .collect()
+    }
+
+    #[test]
+    fn a_day_change_replaces_an_overlapping_date_at_the_first_tick() {
+        let mut space = GraphSpace::default();
+        space.set_width(320);
+        space.update(&[0, 360], &[], true, false);
+        let grid = RrdGrid::new(&space);
+        let (x1, day_change) = grid.x_points[1];
+        assert!(x1 - grid.x_points[0].0 < 10.0 * LABEL_CHAR_WIDTH);
+
+        let date = |t: i64| {
+            if t < day_change {
+                "2026-11-29"
+            } else {
+                "2026-11-30"
+            }
+        };
+        let (_, labels) =
+            grid.to_label_list(|v| v.to_string(), |t| (String::new(), date(t).into()));
+        assert_eq!(date_labels(&labels), [SvgLength::from(x1).to_string()]);
+    }
+
+    #[test]
+    fn overlapping_day_changes_keep_the_earlier_date() {
+        let mut space = GraphSpace::default();
+        space.set_width(320);
+        space.update(&[0, 360], &[], true, false);
+        let grid = RrdGrid::new(&space);
+        let xs: Vec<String> = grid
+            .x_points
+            .iter()
+            .map(|(x, _)| SvgLength::from(*x).to_string())
+            .collect();
+
+        // every tick starts a new day
+        let (_, labels) = grid.to_label_list(
+            |v| v.to_string(),
+            |t| (String::new(), format!("day {t:06}")),
+        );
+        let dates = date_labels(&labels);
+        assert_eq!(dates.first().copied(), xs.get(1).map(String::as_str));
+        assert!(dates.len() < xs.len() - 1);
+        let width = "day 000000".len() as f64 * LABEL_CHAR_WIDTH;
+        let positions: Vec<f64> = dates
+            .iter()
+            .map(|x| x.trim_end_matches("px").parse().unwrap())
+            .collect();
+        assert!(positions.windows(2).all(|pair| pair[1] - pair[0] >= width));
     }
 
     #[test]
