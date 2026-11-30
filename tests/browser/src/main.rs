@@ -1,3 +1,5 @@
+mod acl;
+
 use proxmox_yew_comp::{EditWindow, EditWindowLayout, Wizard};
 use pwt::css::FlexFit;
 use pwt::prelude::*;
@@ -225,7 +227,9 @@ fn growth() -> Html {
 
 #[function_component(App)]
 fn app() -> Html {
-    if query().contains("growth") {
+    if query().contains("acl-provider") {
+        html! { <acl::ProviderTest /> }
+    } else if query().contains("growth") {
         html! { <Growth /> }
     } else if query().contains("wizard") {
         html! { <WizardEditor /> }

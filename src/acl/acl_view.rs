@@ -272,7 +272,10 @@ impl LoadableComponent for ProxmoxAclView {
                             };
 
                             match crate::http_put(url, Some(data)).await {
-                                Ok(()) => link.send_reload(),
+                                Ok(()) => {
+                                    link.send_reload();
+                                    crate::AclContext::reload_local_tree().await;
+                                }
                                 Err(err) => link.show_error("Removing ACL failed", err, true),
                             }
                         });

@@ -140,6 +140,7 @@ async function main() {
         );
     }
     try {
+        await require('./acl.cjs')(test);
         for (const [layout, width] of [
             ['plain', 1100],
             ['adaptive-wide', 1100],

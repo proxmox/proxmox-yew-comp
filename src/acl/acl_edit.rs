@@ -98,7 +98,9 @@ impl From<AclEdit> for EditWindow {
                 let url = url.clone();
                 async move {
                     let data = form_ctx.get_submit_data();
-                    crate::http_put(url.as_str(), Some(data)).await
+                    crate::http_put::<()>(url.as_str(), Some(data)).await?;
+                    crate::AclContext::reload_local_tree().await;
+                    Ok(())
                 }
             }
         };

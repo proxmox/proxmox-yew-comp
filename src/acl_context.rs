@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
@@ -13,21 +13,29 @@ use pbs_api_types::Authid;
 
 use crate::CLIENT;
 
+type TreeUpdate = Callback<Rc<AclTree>>;
+
 thread_local! {
     // Set by the current `AclContextProvider`, only one `AclContextProvider` should be used at a
     // time. `LocalAclTree::load()` will use this callback, if present, to inform the `AclContext`
     // that a new `AclTree` has been loaded. If the tree is different from the previously used
     // tree, all components using the `AclContext` will be re-rendered with the new information.
-    static ACL_TREE_UPDATE_CB: Rc<RefCell<Option<Callback<Rc<AclTree>>>>> = Rc::new(RefCell::new(None));
+    static ACL_TREE_UPDATE_CB: RefCell<Option<TreeUpdate>> = const { RefCell::new(None) };
+    static LOAD_GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct AclContext {
     acl_tree: UseReducerHandle<LocalAclTree>,
-    _abort_guard: Rc<AsyncAbortGuard>,
 }
 
 impl AclContext {
+    /// Refresh the mounted local ACL provider for the current identity. Without a local provider
+    /// no request is made. Load failures are logged and leave the last snapshot intact.
+    pub async fn reload_local_tree() {
+        LocalAclTree::load().await;
+    }
+
     /// Allows checking whether a users has sufficient privileges for a given ACL path.
     ///
     /// # Panics
@@ -49,14 +57,6 @@ impl AclContext {
     }
 }
 
-// Needed for yew to determine whether components using the context need re-rendering. Only the
-// AclTree matters here, so ignore the other fields.
-impl PartialEq for AclContext {
-    fn eq(&self, other: &Self) -> bool {
-        self.acl_tree.eq(&other.acl_tree)
-    }
-}
-
 #[derive(Properties, Debug, PartialEq)]
 pub struct AclContextProviderProps {
     #[prop_or_default]
@@ -66,19 +66,24 @@ pub struct AclContextProviderProps {
 #[function_component]
 pub fn AclContextProvider(props: &AclContextProviderProps) -> Html {
     let reduce_handle = use_reducer_eq(LocalAclTree::new);
-    let acl_tree = reduce_handle.clone();
-
-    ACL_TREE_UPDATE_CB.with(|cb| {
-        cb.replace(Some(Callback::from(move |tree: Rc<AclTree>| {
-            reduce_handle.dispatch(tree);
-        })));
+    let dispatcher = reduce_handle.dispatcher();
+    use_effect_with((), move |_| {
+        let callback = Callback::from(move |tree| dispatcher.dispatch(tree));
+        ACL_TREE_UPDATE_CB.with_borrow_mut(|cb| *cb = Some(callback.clone()));
+        let load = AsyncAbortGuard::spawn(LocalAclTree::load());
+        move || {
+            drop(load);
+            ACL_TREE_UPDATE_CB.with_borrow_mut(|cb| {
+                if cb.as_ref() == Some(&callback) {
+                    *cb = None;
+                    LOAD_GENERATION.set(LOAD_GENERATION.get() + 1);
+                }
+            });
+        }
     });
 
     let context = AclContext {
-        acl_tree,
-        _abort_guard: Rc::new(AsyncAbortGuard::spawn(
-            async move { LocalAclTree::load().await },
-        )),
+        acl_tree: reduce_handle,
     };
 
     html!(
@@ -132,11 +137,13 @@ impl LocalAclTree {
     /// successful load, a copy will be persisted to local storage. If `ACL_TREE_UPDATE_CB`
     /// contains a callback, it will be used to update the current `AclContext`.
     pub(crate) async fn load() {
+        let generation = LOAD_GENERATION.get() + 1;
+        LOAD_GENERATION.set(generation);
         // without a mounted AclContextProvider nothing consumes the tree, and products without
         // the shared proxmox-access-control API reject the all-for-authid parameter
-        if ACL_TREE_UPDATE_CB.with(|cb| cb.borrow().is_none()) {
+        let Some(callback) = ACL_TREE_UPDATE_CB.with_borrow(Clone::clone) else {
             return;
-        }
+        };
 
         let Some(authid) = Self::get_current_authid() else {
             log::error!("Could not get current Authid, please login first.");
@@ -152,14 +159,20 @@ impl LocalAclTree {
                 }
             };
 
+        // Login and ticket refresh can outlive the provider or the identity that started the load.
+        if generation != LOAD_GENERATION.get()
+            || !ACL_TREE_UPDATE_CB.with_borrow(|cb| cb.as_ref() == Some(&callback))
+            || Self::get_current_authid().as_ref() != Some(&authid)
+        {
+            return;
+        }
+
         let to_save = SavedAclNodes {
             authid: Some(authid),
             nodes,
         };
 
-        if let Some(ref cb) = *ACL_TREE_UPDATE_CB.with(|t| t.clone()).borrow() {
-            cb.emit(Rc::new((&to_save).into()));
-        }
+        callback.emit(Rc::new((&to_save).into()));
 
         let mut saved_tree: PersistentState<SavedAclNodes> = PersistentState::new(Self::LOCAL_KEY);
         saved_tree.update(to_save);
