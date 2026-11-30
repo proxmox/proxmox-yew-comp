@@ -2,7 +2,9 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use proxmox_access_control::init::{init_access_config, AccessControlConfig};
-use proxmox_yew_comp::{http_login, AclContext, AclContextProvider};
+use proxmox_yew_comp::{
+    http_login, AclContext, AclContextProvider, AclEdit, AclPathSelector, AclView,
+};
 use pwt::prelude::*;
 use pwt::widget::Dialog;
 
@@ -26,6 +28,32 @@ fn Probe() -> Html {
     let context = use_context::<AclContext>().unwrap();
     let allowed = context.check_privs(&["object"], 3) && context.any_privs_below(&["object"], 3);
     html! { <output id="answer">{ allowed.to_string() }</output> }
+}
+
+#[function_component]
+pub fn ViewTest() -> Html {
+    let mode = use_state(|| "Empty");
+    let buttons = ["Single", "Read only", "Add only"].into_iter().map(|name| {
+        let mode = mode.clone();
+        html! { <button onclick={move |_| mode.set(name)}>{name}</button> }
+    });
+    let mut list = AclView::new()
+        .acl_path("/single")
+        .auto_reload_interval(None)
+        .allow_remove(*mode == "Single");
+    if *mode == "Add only" {
+        list.add_acl_edit_menu_entry(
+            "User",
+            "fa fa-user",
+            AclEdit::new("Path", AclPathSelector::new()),
+        );
+    }
+    Dialog::new("ACL entries")
+        .width(650)
+        .height(450)
+        .with_child(html! { <>{for buttons}</> })
+        .with_optional_child((*mode != "Empty").then_some(list))
+        .into()
 }
 
 #[function_component]

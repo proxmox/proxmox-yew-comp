@@ -37,6 +37,12 @@ pub struct AclView {
     #[prop_or_default]
     acl_path: Option<AttrValue>,
 
+    /// Offer removal of the selected entry. Disable for a read-only list; the add menu can be
+    /// configured independently.
+    #[builder(IntoPropValue, into_prop_value)]
+    #[prop_or(true)]
+    allow_remove: bool,
+
     /// Specifies the endpoint from which to fetch the ACL entries from via GET and to update them
     /// via PUT requests.
     #[builder(IntoPropValue, into_prop_value)]
@@ -218,8 +224,9 @@ impl LoadableComponent for ProxmoxAclView {
     }
 
     fn toolbar(&self, ctx: &LoadableComponentContext<Self>) -> Option<Html> {
-        let selected_id = self.selection.selected_key().map(|k| k.to_string());
-        let disabled = selected_id.is_none();
+        if !ctx.props().allow_remove && ctx.props().edit_acl_menu.is_empty() {
+            return None;
+        }
 
         let mut toolbar = Toolbar::new()
             .class("pwt-w-100")
@@ -245,13 +252,15 @@ impl LoadableComponent for ProxmoxAclView {
             toolbar.add_child(MenuButton::new(tr!("Add")).show_arrow(true).menu(add_menu));
         }
 
-        toolbar.add_child(
-            ConfirmButton::new(tr!("Remove ACL Entry"))
-                .dangerous(true)
-                .confirm_message(tr!("Are you sure you want to remove this ACL entry?"))
-                .disabled(disabled)
-                .on_activate(ctx.link().callback(|_| Msg::Remove)),
-        );
+        if ctx.props().allow_remove {
+            toolbar.add_child(
+                ConfirmButton::new(tr!("Remove ACL Entry"))
+                    .dangerous(true)
+                    .confirm_message(tr!("Are you sure you want to remove this ACL entry?"))
+                    .disabled(self.selection.selected_key().is_none())
+                    .on_activate(ctx.link().callback(|_| Msg::Remove)),
+            );
+        }
 
         Some(toolbar.into())
     }
@@ -259,6 +268,9 @@ impl LoadableComponent for ProxmoxAclView {
     fn update(&mut self, ctx: &LoadableComponentContext<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::Remove => {
+                if !ctx.props().allow_remove {
+                    return false;
+                }
                 if let Some(key) = self.selection.selected_key() {
                     if let Some(record) = self.store.read().lookup_record(&key).cloned() {
                         let link = ctx.link().clone();

@@ -229,6 +229,8 @@ fn growth() -> Html {
 fn app() -> Html {
     if query().contains("acl-provider") {
         html! { <acl::ProviderTest /> }
+    } else if query().contains("acl-view") {
+        html! { <acl::ViewTest /> }
     } else if query().contains("growth") {
         html! { <Growth /> }
     } else if query().contains("wizard") {

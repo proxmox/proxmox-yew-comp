@@ -1,6 +1,21 @@
 const assert = require('node:assert/strict');
 
 module.exports = async function aclTests(test) {
+    await test('acl-view', 'acl-view', 1100, async (page) => {
+        await page.route('**/access/acl?*', (route) =>
+            route.fulfill({ json: { success: true, data: [] } }),
+        );
+        const button = (name) => page.getByRole('button', { name, exact: true });
+        await button('Single').click();
+        await button('Remove ACL Entry').waitFor();
+        await button('Read only').click();
+        assert.equal(await button('Remove ACL Entry').count(), 0);
+        const add = page.getByText('Add', { exact: true });
+        assert.equal(await add.count(), 0);
+        await button('Add only').click();
+        await add.waitFor();
+        assert.equal(await button('Remove ACL Entry').count(), 0);
+    });
     await test('acl-provider', 'acl-provider', 1100, async (page) => {
         const stamp = Math.floor(Date.now() / 1000).toString(16);
         await page.route('**/access/ticket', (route) =>
