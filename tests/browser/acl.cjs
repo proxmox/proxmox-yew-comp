@@ -16,6 +16,82 @@ module.exports = async function aclTests(test) {
         await add.waitFor();
         assert.equal(await button('Remove ACL Entry').count(), 0);
     });
+    await test('acl-picker', 'acl-picker', 1100, async (page) => {
+        const field = page.locator('form input').first();
+        const pickSource = (name) => page.getByRole('button', { name, exact: true }).click();
+        const submitted = async (value) => {
+            await pickSource('Submit');
+            assert.equal(
+                (await page.locator('#events').innerText()).trim().split('\n').at(-1),
+                value,
+            );
+        };
+        const url = '**/access/permissions';
+        const sendPaths = (route) =>
+            route.fulfill({ json: { success: true, data: { '/z': {}, '/a': {} } } });
+        await page.route(url, sendPaths);
+        assert.equal(await field.inputValue(), '/default');
+        assert.equal(
+            await page.evaluate(
+                () =>
+                    performance
+                        .getEntriesByType('resource')
+                        .filter((e) => e.name.endsWith('/access/permissions')).length,
+            ),
+            0,
+        );
+        await field.fill('/manual');
+        const loaded = page.waitForResponse(url);
+        await pickSource('Endpoint');
+        await loaded;
+        await submitted('/manual');
+        await field.press('ArrowDown');
+        const paths = page.locator('td').filter({ hasText: /^\/[az]$/ });
+        await paths.first().waitFor();
+        assert.deepEqual(await paths.allTextContents(), ['/a', '/z']);
+        await page.getByText('/z', { exact: true }).click();
+        await submitted('/z');
+        await pickSource('Catalog');
+        assert.equal(await field.inputValue(), '/z');
+        await field.press('ArrowDown');
+        const filter = page.getByLabel('Filter', { exact: true });
+        await page.getByTitle('Site / East (/object/second)').waitFor();
+        assert.equal(await page.getByText('Duplicate', { exact: true }).count(), 0);
+        await filter.fill('EAST');
+        await page.getByText('Site / East', { exact: true }).waitFor();
+        assert.equal(await page.getByText('Site / West', { exact: true }).count(), 0);
+        await filter.fill('FIRST');
+        await page.getByText('Site / West', { exact: true }).click();
+        await submitted('/object/first');
+        // A held endpoint reply must not replace the catalog after a source switch.
+        let release;
+        await page.route(
+            url,
+            async (route) => {
+                await new Promise((resolve) => {
+                    release = resolve;
+                });
+                await sendPaths(route);
+            },
+            { times: 1 },
+        );
+        const pending = page.waitForRequest(url);
+        await pickSource('Endpoint');
+        const request = await pending;
+        await pickSource('Catalog');
+        release();
+        await request.response(); // the fetch can also have been aborted
+        await field.press('ArrowDown');
+        await page.getByText('Site / East', { exact: true }).click();
+        await submitted('/object/second');
+        // A failed endpoint must not prevent manual entry.
+        await page.route(url, (route) => route.fulfill({ status: 503, body: 'unavailable' }));
+        const failed = page.waitForResponse(url);
+        await pickSource('Endpoint');
+        await failed;
+        await field.fill('/not-listed');
+        await submitted('/not-listed');
+    });
     await test('acl-resolver', 'acl-resolver', 1100, async (page) => {
         const stamp = Math.floor(Date.now() / 1000).toString(16);
         await page.route('**/access/ticket', (route) =>

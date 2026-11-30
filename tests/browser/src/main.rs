@@ -231,6 +231,8 @@ fn app() -> Html {
         html! { <acl::ResolverTest /> }
     } else if query().contains("acl-view") {
         html! { <acl::ViewTest /> }
+    } else if query().contains("acl-picker") {
+        html! { <acl::PickerTest /> }
     } else if query().contains("growth") {
         html! { <Growth /> }
     } else if query().contains("wizard") {

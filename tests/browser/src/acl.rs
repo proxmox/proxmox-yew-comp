@@ -4,9 +4,11 @@ use std::sync::LazyLock;
 
 use proxmox_access_control::init::{init_access_config, AccessControlConfig};
 use proxmox_yew_comp::{
-    http_login, AclContext, AclContextProvider, AclEdit, AclPathSelector, AclResolver, AclView,
+    http_login, AclContext, AclContextProvider, AclEdit, AclPathCandidate, AclPathSelector,
+    AclResolver, AclView,
 };
 use pwt::prelude::*;
+use pwt::widget::form::{Form, FormContext};
 use pwt::widget::Dialog;
 
 struct Config;
@@ -41,6 +43,50 @@ fn Probe() -> Html {
     let context = use_context::<AclContext>().unwrap();
     let allowed = context.check_privs(&["object"], 3) && context.any_privs_below(&["object"], 3);
     html! { <output id="answer">{ allowed.to_string() }</output> }
+}
+
+#[function_component]
+pub fn PickerTest() -> Html {
+    let source = use_state(|| "Empty");
+    let form = use_state(FormContext::new);
+    let sources = ["Empty", "Endpoint", "Catalog"].into_iter().map(|name| {
+        let source = source.clone();
+        html! { <button onclick={move |_| source.set(name)}>{name}</button> }
+    });
+    let candidates = match *source {
+        "Empty" => Some(Rc::new(Vec::new())),
+        "Endpoint" => None,
+        _ => Some(Rc::new(vec![
+            AclPathCandidate {
+                path: "/object/first".into(),
+                label: "Site / West".into(),
+            },
+            AclPathCandidate {
+                path: "/object/second".into(),
+                label: "Site / East".into(),
+            },
+            AclPathCandidate {
+                path: "/object/first".into(),
+                label: "Duplicate".into(),
+            },
+        ])),
+    };
+    let submit = {
+        let form = form.clone();
+        Callback::from(move |_| super::record(form.get_submit_data()["path"].as_str().unwrap()))
+    };
+    Dialog::new("ACL path")
+        .with_child(html! { <>{for sources}</> })
+        .with_child(
+            Form::new().form_context((*form).clone()).with_child(
+                AclPathSelector::default()
+                    .name("path")
+                    .default_path("/default")
+                    .candidates(candidates),
+            ),
+        )
+        .with_child(html! { <><button onclick={submit}>{"Submit"}</button><pre id="events" /></> })
+        .into()
 }
 
 #[function_component]
