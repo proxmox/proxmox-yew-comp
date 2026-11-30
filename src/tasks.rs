@@ -84,6 +84,11 @@ pub struct Tasks {
     #[prop_or_default]
     /// An optional column configuration that overwrites the default one.
     pub columns: Option<Rc<Vec<DataTableHeader<TaskListItem>>>>,
+
+    /// Incrementing this counter triggers a filter-preserving fresh reload of the task list.
+    #[prop_or_default]
+    #[builder]
+    pub reload_generation: u64,
 }
 
 impl Default for Tasks {
@@ -123,6 +128,7 @@ pub enum Msg {
     ToggleFilter,
     LoadBatch(bool), // fresh load
     RefreshClicked,
+    ReloadFresh,
     LoadFinished(u64, bool), // request generation, no more tasks available
     UpdateFilter,
     ShowTask,
@@ -186,6 +192,16 @@ impl ProxmoxTasks {
                     .into(),
             ])
         }
+    }
+
+    fn start_fresh_reload(&mut self, ctx: &LoadableComponentContext<Self>) {
+        // Discard stale in-flight results and block row-render pagination until LoadFinished
+        // updates no_more_tasks for the fresh batch.
+        self.load_generation.set(self.load_generation.get() + 1);
+        self.load_timeout = None;
+        self.fresh_load = true;
+        self.no_more_tasks = true;
+        ctx.link().send_reload();
     }
 }
 
@@ -390,6 +406,10 @@ impl LoadableComponent for ProxmoxTasks {
 
                 false
             }
+            Msg::ReloadFresh => {
+                self.start_fresh_reload(ctx);
+                false
+            }
             Msg::ShowTask => {
                 if let Some(on_show_task) = &ctx.props().on_show_task {
                     let selected_item = self
@@ -531,9 +551,13 @@ impl LoadableComponent for ProxmoxTasks {
 
         match view_state {
             ViewDialog::TaskViewer => {
+                let link = ctx.link().clone();
                 let mut dialog = TaskViewer::new(&*selected_key)
                     .endtime(selected_item.endtime)
-                    .on_close(ctx.link().change_view_callback(|_| None));
+                    .on_close(move |()| {
+                        link.change_view(None);
+                        link.send_message(Msg::ReloadFresh);
+                    });
                 if let Some(base_url) = &props.base_url {
                     dialog.set_base_url(base_url);
                 }
@@ -556,17 +580,14 @@ impl LoadableComponent for ProxmoxTasks {
             || props.base_url != old_props.base_url
             || props.nodename != old_props.nodename
         {
-            // Discard in-flight results before starting a fresh batch with the new scope.
-            self.load_generation.set(self.load_generation.get() + 1);
-            self.load_timeout = None;
-            self.fresh_load = true;
-            self.no_more_tasks = true;
             self.selection.clear();
             self.store.clear();
             if self.dialog_state().is_some() {
                 ctx.link().change_view(None);
             }
-            ctx.link().send_reload();
+            self.start_fresh_reload(ctx);
+        } else if props.reload_generation != old_props.reload_generation {
+            self.start_fresh_reload(ctx);
         }
         true
     }
@@ -592,6 +613,15 @@ mod test {
             filter,
             json!({ "remote": "pve1", "vmid": "100", "typefilter": "sync" }),
         );
+    }
+
+    #[test]
+    fn reload_generation_defaults_to_zero_and_updates_via_builder() {
+        let tasks = Tasks::new();
+        assert_eq!(tasks.reload_generation, 0);
+
+        let updated = Tasks::new().reload_generation(3u64);
+        assert_eq!(updated.reload_generation, 3);
     }
 }
 
