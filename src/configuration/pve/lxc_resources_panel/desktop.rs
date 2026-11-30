@@ -201,14 +201,9 @@ impl PveLxcResourcesPanel {
                     }
                 }
             }))
-            .with_child({
-                let menu = self.disk_actions_menu(ctx, selected_key, entry_type);
-                if can_manage_disks {
-                    menu
-                } else {
-                    menu.disabled(true)
-                }
-            })
+            .with_optional_child(
+                can_manage_disks.then(|| self.disk_actions_menu(ctx, selected_key, entry_type)),
+            )
             .with_child(
                 Button::new(tr!("Revert"))
                     .disabled(disable_revert)
