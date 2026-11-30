@@ -69,6 +69,15 @@ fn guest_base_url(
     }
 }
 
+fn with_node_hint(mut url: String, node: &str, remote: &Option<AttrValue>) -> String {
+    if remote.is_some() && !node.is_empty() {
+        url.push(if url.contains('?') { '&' } else { '?' });
+        url.push_str("node=");
+        url.push_str(&percent_encode_component(node));
+    }
+    url
+}
+
 /// URL for reading the guest configuration, including pending changes.
 pub fn guest_config_url(
     vmid: u32,
@@ -80,7 +89,7 @@ pub fn guest_config_url(
     if remote.is_some() {
         url.push_str("?state=pending");
     }
-    url
+    with_node_hint(url, node, remote)
 }
 
 /// URL for updating the guest configuration. Only reads accept the `state` query parameter.
@@ -101,7 +110,7 @@ pub fn guest_pending_url(
     guest_type: PveGuestType,
 ) -> String {
     let base_url = guest_base_url(vmid, node, remote, guest_type);
-    format!("{base_url}/pending")
+    with_node_hint(format!("{base_url}/pending"), node, remote)
 }
 
 pub fn guest_resize_disk_url(
@@ -149,12 +158,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn remote_pending_reads_pass_the_node_if_known() {
+        let node = "node-1".into();
+        let remote = Some("remote1".into());
+        assert_eq!(
+            guest_pending_url(100, &node, &remote, PveGuestType::Lxc),
+            "/pve/remotes/remote1/lxc/100/pending?node=node%2D1",
+        );
+        assert_eq!(
+            guest_pending_url(100, &"".into(), &remote, PveGuestType::Qemu),
+            "/pve/remotes/remote1/qemu/100/pending",
+        );
+        assert_eq!(
+            guest_pending_url(100, &node, &None, PveGuestType::Lxc),
+            "/nodes/node%2D1/lxc/100/pending",
+        );
+    }
+
+    #[test]
     fn only_remote_config_reads_request_pending_state() {
-        let node = "node1".into();
+        let node = "node-1".into();
         let remote = Some("remote1".into());
         assert_eq!(
             guest_config_url(100, &node, &remote, PveGuestType::Qemu),
-            "/pve/remotes/remote1/qemu/100/config?state=pending",
+            "/pve/remotes/remote1/qemu/100/config?state=pending&node=node%2D1",
+        );
+        assert_eq!(
+            guest_config_url(100, &"".into(), &remote, PveGuestType::Lxc),
+            "/pve/remotes/remote1/lxc/100/config?state=pending",
         );
         assert_eq!(
             guest_config_submit_url(100, &node, &remote, PveGuestType::Lxc),
