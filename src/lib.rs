@@ -6,7 +6,7 @@ mod access_log;
 pub use access_log::{AccessLog, ProxmoxAccessLog};
 
 mod acl_context;
-pub use acl_context::{AclContext, AclContextProvider};
+pub use acl_context::{AclContext, AclContextProvider, AclResolver};
 
 mod api_load_callback;
 pub use api_load_callback::{ApiLoadCallback, IntoApiLoadCallback};

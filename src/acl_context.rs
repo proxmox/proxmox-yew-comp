@@ -24,10 +24,23 @@ thread_local! {
     static LOAD_GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
-#[derive(Clone, PartialEq)]
-pub struct AclContext {
-    acl_tree: UseReducerHandle<LocalAclTree>,
+/// Permission queries for products whose effective privileges cannot be read from a local ACL tree.
+pub trait AclResolver {
+    /// Return whether the current user has any of `required` at `path`.
+    fn check_privs(&self, path: &[&str], required: u64) -> bool;
+
+    /// Return whether the current user has any of `required` below `path`.
+    fn any_privs_below(&self, path: &[&str], required: u64) -> bool;
 }
+
+#[derive(Clone)]
+enum AclSource {
+    Local(UseReducerHandle<LocalAclTree>),
+    Product(Rc<dyn AclResolver>),
+}
+
+#[derive(Clone)]
+pub struct AclContext(AclSource);
 
 impl AclContext {
     /// Refresh the mounted local ACL provider for the current identity. Without a local provider
@@ -36,24 +49,45 @@ impl AclContext {
         LocalAclTree::load().await;
     }
 
-    /// Allows checking whether a users has sufficient privileges for a given ACL path.
+    /// Supply an immutable permission snapshot without loading or persisting a local ACL tree.
+    /// Use the same `Rc` while answers are unchanged and replace it to notify context consumers.
+    /// The product must replace or clear the resolver on logout or user switch.
+    pub fn from_resolver(resolver: Rc<dyn AclResolver>) -> Self {
+        Self(AclSource::Product(resolver))
+    }
+
+    /// Check whether a user has any of the specified privileges at a given ACL path.
     ///
     /// # Panics
     ///
-    /// Requires that the access control configuration is initialized via
-    /// `proxmox_access_control::init::init_access_config` and will panic otherwise.
+    /// The local provider requires `proxmox_access_control::init::init_access_config`.
     pub fn check_privs(&self, path: &[&str], required_privs: u64) -> bool {
-        self.acl_tree.check_privs(path, required_privs)
+        match &self.0 {
+            AclSource::Local(tree) => tree.check_privs(path, required_privs),
+            AclSource::Product(resolver) => resolver.check_privs(path, required_privs),
+        }
     }
 
     /// Allows checking whether a user has any of the specified privileges under a certain ACL path.
     ///
     /// # Panics
     ///
-    /// Requires that the access control configuration is initialized via
-    /// `proxmox_access_control::init::init_access_config` and will panic otherwise.
+    /// The local provider requires `proxmox_access_control::init::init_access_config`.
     pub fn any_privs_below(&self, path: &[&str], required_privs: u64) -> bool {
-        self.acl_tree.any_privs_below(path, required_privs)
+        match &self.0 {
+            AclSource::Local(tree) => tree.any_privs_below(path, required_privs),
+            AclSource::Product(resolver) => resolver.any_privs_below(path, required_privs),
+        }
+    }
+}
+
+impl PartialEq for AclContext {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (AclSource::Local(a), AclSource::Local(b)) => a == b,
+            (AclSource::Product(a), AclSource::Product(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 }
 
@@ -82,9 +116,7 @@ pub fn AclContextProvider(props: &AclContextProviderProps) -> Html {
         }
     });
 
-    let context = AclContext {
-        acl_tree: reduce_handle,
-    };
+    let context = AclContext(AclSource::Local(reduce_handle));
 
     html!(
         <ContextProvider<AclContext> context={context} >

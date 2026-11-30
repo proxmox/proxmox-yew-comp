@@ -1,9 +1,10 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use proxmox_access_control::init::{init_access_config, AccessControlConfig};
 use proxmox_yew_comp::{
-    http_login, AclContext, AclContextProvider, AclEdit, AclPathSelector, AclView,
+    http_login, AclContext, AclContextProvider, AclEdit, AclPathSelector, AclResolver, AclView,
 };
 use pwt::prelude::*;
 use pwt::widget::Dialog;
@@ -20,6 +21,18 @@ impl AccessControlConfig for Config {
         static ROLES: LazyLock<HashMap<&str, (u64, &str)>> =
             LazyLock::new(|| HashMap::from([("Reader", (1, ""))]));
         &ROLES
+    }
+}
+
+struct Empty;
+
+impl AclResolver for Empty {
+    fn check_privs(&self, _: &[&str], _: u64) -> bool {
+        false
+    }
+
+    fn any_privs_below(&self, _: &[&str], _: u64) -> bool {
+        false
     }
 }
 
@@ -57,7 +70,7 @@ pub fn ViewTest() -> Html {
 }
 
 #[function_component]
-pub fn ProviderTest() -> Html {
+pub fn ResolverTest() -> Html {
     let local = use_state(|| {
         init_access_config(&Config).unwrap();
         true
@@ -78,6 +91,7 @@ pub fn ProviderTest() -> Html {
             super::record("refresh");
         });
     });
+    let product = use_memo((), |_| AclContext::from_resolver(Rc::new(Empty)));
     Dialog::new("ACL context")
         .with_child(html! { <>
             <button onclick={switch}>{"Switch provider"}</button>
@@ -86,6 +100,10 @@ pub fn ProviderTest() -> Html {
             <pre id="events" />
             if *local {
                 <AclContextProvider><Probe /></AclContextProvider>
+            } else {
+                <ContextProvider<AclContext> context={(*product).clone()}>
+                    <Probe />
+                </ContextProvider<AclContext>>
             }
         </> })
         .into()

@@ -227,8 +227,8 @@ fn growth() -> Html {
 
 #[function_component(App)]
 fn app() -> Html {
-    if query().contains("acl-provider") {
-        html! { <acl::ProviderTest /> }
+    if query().contains("acl-resolver") {
+        html! { <acl::ResolverTest /> }
     } else if query().contains("acl-view") {
         html! { <acl::ViewTest /> }
     } else if query().contains("growth") {

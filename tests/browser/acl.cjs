@@ -16,7 +16,7 @@ module.exports = async function aclTests(test) {
         await add.waitFor();
         assert.equal(await button('Remove ACL Entry').count(), 0);
     });
-    await test('acl-provider', 'acl-provider', 1100, async (page) => {
+    await test('acl-resolver', 'acl-resolver', 1100, async (page) => {
         const stamp = Math.floor(Date.now() / 1000).toString(16);
         await page.route('**/access/ticket', (route) =>
             route.fulfill({
@@ -58,7 +58,7 @@ module.exports = async function aclTests(test) {
         await login.click();
         await stale;
         await toggle.click();
-        await page.locator('#answer').waitFor({ state: 'detached' });
+        await answer('false');
         late();
         await page.waitForFunction(
             () => document.querySelector('#events').innerText.trim().split('\n').length === 2,
@@ -71,7 +71,7 @@ module.exports = async function aclTests(test) {
         await page.waitForFunction(
             () => document.querySelector('#events').innerText.trim().split('\n').length === 3,
         );
-        assert.equal(loads, 2, 'login without a mounted provider fetched the local tree');
+        assert.equal(loads, 2, 'login with a product resolver fetched the local tree');
         const reload = page.waitForResponse('**/access/acl?all-for-authid=true');
         await toggle.click();
         await reload;
