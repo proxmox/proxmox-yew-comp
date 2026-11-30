@@ -22,7 +22,6 @@ use pwt_macros::builder;
 
 use proxmox_access_control::types::{AclListItem, AclUgidType};
 
-use crate::percent_encoding::percent_encode_component;
 use crate::{
     ConfirmButton, EditWindow, LoadableComponent, LoadableComponentContext,
     LoadableComponentMaster, LoadableComponentScopeExt, LoadableComponentState,
@@ -60,6 +59,22 @@ pub struct AclView {
 impl AclView {
     pub fn new() -> Self {
         yew::props!(Self {})
+    }
+
+    fn list_url(&self) -> String {
+        let url = &self.acl_api_endpoint;
+        let Some(path) = &self.acl_path else {
+            return url.clone();
+        };
+        let (base, query) = url.split_once('?').unwrap_or((url, ""));
+        let mut params = url::form_urlencoded::Serializer::new(String::new());
+        for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            if key != "path" {
+                params.append_pair(&key, &value);
+            }
+        }
+        params.append_pair("path", path);
+        format!("{base}?{}", params.finish())
     }
 
     pub fn with_acl_edit_menu_entry(
@@ -193,13 +208,7 @@ impl LoadableComponent for ProxmoxAclView {
         ctx: &LoadableComponentContext<Self>,
     ) -> Pin<Box<dyn Future<Output = Result<(), Error>>>> {
         let store = self.store.clone();
-        let url = &ctx.props().acl_api_endpoint;
-
-        let path = if let Some(path) = &ctx.props().acl_path {
-            format!("{url}&path={}", percent_encode_component(path))
-        } else {
-            url.to_owned()
-        };
+        let path = ctx.props().list_url();
 
         Box::pin(async move {
             let data = crate::http_get(&path, None).await?;
@@ -306,5 +315,20 @@ impl LoadableComponent for ProxmoxAclView {
                     .into()
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn list_url() {
+        let view = AclView::new();
+        assert_eq!(view.list_url(), "/access/acl");
+        let view = view.acl_path("/one");
+        assert_eq!(view.list_url(), "/access/acl?path=%2Fone");
+        let view = view.acl_api_endpoint("/acl?other=yes&exact=0");
+        assert_eq!(view.list_url(), "/acl?other=yes&exact=0&path=%2Fone");
     }
 }
