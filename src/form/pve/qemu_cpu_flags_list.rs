@@ -96,6 +96,8 @@ impl ManagedField for QemuCpuFlagsField {
     fn create(_ctx: &ManagedFieldContext<Self>) -> Self {
         // TODO: let qemu-server host this and autogenerate or get from API call??
         let all_flags = [
+            // FIXME: drop once the flags are loaded from the node's VM-specific CPU flags API.
+            ("nested-virt", tr!("Controls nested virtualization, namely 'svm' for AMD CPUs and 'vmx' for Intel CPUs. Live migration still only works if it's the same flag on both sides.")),
             ("md-clear", tr!("Required to let the guest OS know if MDS is mitigated correctly")),
             ("pcid", tr!("Meltdown fix cost reduction on Westmere, Sandy-, and IvyBridge Intel CPUs")),
             ("spec-ctrl", tr!("Allows improved Spectre mitigation with Intel CPUs")),
