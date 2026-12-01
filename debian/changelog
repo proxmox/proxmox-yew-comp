@@ -1,3 +1,21 @@
+rust-proxmox-yew-comp (0.8.35) trixie; urgency=medium
+
+  * acl:
+    - let products supply their own permission resolver for AclContext, for
+      permissions that a local ACL tree cannot describe.
+    - load the local ACL tree once per mounted provider, on login and ticket
+      refresh, and after ACL changes made through the shared editor, instead
+      of on every render. A late answer for another user is discarded.
+    - ACL path selector: offer labeled path candidates and search both labels
+      and paths.
+    - ACL view: show the entries of several exact paths, allow read-only lists
+      without a remove action, and build a valid query for a single path.
+
+  * qemu cpu flags: offer the nested-virt shorthand, which enables nested
+    virtualization on AMD and Intel hosts.
+
+ -- Proxmox Support Team <support@proxmox.com>  Tue, 01 Dec 2026 01:53:36 +0100
+
 rust-proxmox-yew-comp (0.8.34) trixie; urgency=medium
 
   * syslog: clear the loading indicator when scrolling back to cached lines
