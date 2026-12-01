@@ -24,7 +24,10 @@ module.exports = async function aclTests(test) {
                 roleid: 'Reader',
                 propagate: true,
             };
-            await route.fulfill({ json: { success: true, data: [row] } });
+            // List the entries of '/one' out of order, including IDs that differ only in case.
+            const oneRows = [row, { ...row, ugid: 'admin@pam' }, { ...row, ugid: 'User@pam' }];
+            const rows = path === '/one' ? oneRows : [row];
+            await route.fulfill({ json: { success: true, data: rows } });
         });
         const button = (name) => page.getByRole('button', { name, exact: true });
         const pending = page.waitForRequest('**/access/acl?path=*');
@@ -38,7 +41,14 @@ module.exports = async function aclTests(test) {
         releaseTwo();
         const paths = page.locator('td').filter({ hasText: /^\/(one|two)$/ });
         await paths.first().waitFor();
-        assert.deepEqual(await paths.allTextContents(), ['/two', '/one']);
+        assert.deepEqual(await paths.allTextContents(), ['/two', '/one', '/one', '/one']);
+        const users = page.locator('td').filter({ hasText: /@pam$/ });
+        assert.deepEqual(await users.allTextContents(), [
+            'user@pam',
+            'admin@pam',
+            'User@pam',
+            'user@pam',
+        ]);
         release();
         await single.response();
         assert.equal(await page.getByText('/single', { exact: true }).count(), 0);

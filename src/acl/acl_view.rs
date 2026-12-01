@@ -268,7 +268,27 @@ impl LoadableComponent for ProxmoxAclView {
                 .into_iter()
                 .map(|url| crate::http_get::<Vec<AclListItem>>(url, None));
             let entries = try_join_all(requests).await?;
-            store.set_data(entries.into_iter().flatten().collect());
+            // The API returns entries in hash map order. Sort each reply by itself, so the rows
+            // stay stable across reloads while the replies keep the order of `exact_paths`. Fold
+            // case like the column sorters; the exact text orders entries differing only in case.
+            store.set_data(
+                entries
+                    .into_iter()
+                    .flat_map(|mut entries| {
+                        entries.sort_by_cached_key(|entry| {
+                            let folded = (
+                                entry.path.to_lowercase(),
+                                entry.ugid.to_lowercase(),
+                                entry.roleid.to_lowercase(),
+                            );
+                            let exact =
+                                (entry.path.clone(), entry.ugid.clone(), entry.roleid.clone());
+                            (folded, exact)
+                        });
+                        entries
+                    })
+                    .collect(),
+            );
             Ok(())
         });
         if let Some(previous) = self.pending.replace(Some(handle)) {
