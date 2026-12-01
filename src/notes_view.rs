@@ -117,7 +117,8 @@ pub enum Msg {
 #[doc(hidden)]
 pub struct ProxmoxNotesView {
     state: LoadableComponentState<ViewState>,
-    data: NotesWithDigest,
+    /// Unset until the first load succeeds.
+    data: Option<NotesWithDigest>,
     edit_window_loader: ApiLoadCallback<Value>,
 }
 
@@ -143,10 +144,7 @@ impl LoadableComponent for ProxmoxNotesView {
         });
         Self {
             state: LoadableComponentState::new(),
-            data: NotesWithDigest {
-                notes: String::new(),
-                digest: None,
-            },
+            data: None,
             edit_window_loader,
         }
     }
@@ -169,7 +167,7 @@ impl LoadableComponent for ProxmoxNotesView {
     fn update(&mut self, _ctx: &LoadableComponentContext<Self>, msg: Self::Message) -> bool {
         match msg {
             Msg::Load(data) => {
-                self.data = data;
+                self.data = Some(data);
                 true
             }
         }
@@ -209,11 +207,20 @@ impl LoadableComponent for ProxmoxNotesView {
     }
 
     fn main_view(&self, _ctx: &LoadableComponentContext<Self>) -> Html {
+        // Claim that there are no notes only if the last load succeeded and none is pending.
+        let settled = !self.loading() && self.last_load_errors().is_none();
+        let content = self.data.as_ref().and_then(|data| -> Option<Html> {
+            if !data.notes.trim().is_empty() {
+                Some(Markdown::new().text(data.notes.clone()).into())
+            } else {
+                settled.then(|| tr!("No notes").into())
+            }
+        });
         Container::new()
             .padding(2)
             .class("pwt-flex-fit")
             .class("pwt-embedded-html")
-            .with_child(Markdown::new().text(self.data.notes.clone()))
+            .with_optional_child(content)
             .into()
     }
 
