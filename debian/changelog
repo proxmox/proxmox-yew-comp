@@ -1,3 +1,14 @@
+rust-proxmox-yew-comp (0.8.36) trixie; urgency=medium
+
+  * acl view: sort the entries of each path by user or group and role, so a
+    list of exact paths no longer shows several entries on one path in a
+    different order on every load.
+
+  * notes view: show "No notes" when the notes are empty, instead of an
+    empty area below the Edit button.
+
+ -- Proxmox Support Team <support@proxmox.com>  Tue, 01 Dec 2026 06:15:16 +0100
+
 rust-proxmox-yew-comp (0.8.35) trixie; urgency=medium
 
   * acl:
