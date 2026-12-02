@@ -362,7 +362,13 @@ impl ManagedField for MarkdownEditorField {
                 rows={min_rows.to_string()}
                 value={value.clone()}
                 placeholder={props.input_props.placeholder.clone()}
+                aria-label={props.input_props.aria_label.clone()}
+                aria-labelledby={props.input_props.label_id.clone()}
+                aria-invalid={(!valid).then_some("true")}
+                required={props.input_props.required}
+                readonly={props.input_props.read_only}
                 disabled={disabled}
+                tabindex={props.input_props.tabindex.map(|t| t.to_string())}
                 {oninput}
             />
         };
